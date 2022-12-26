@@ -1046,7 +1046,7 @@
 
 #ifndef message_user_body
 #define message_user_body_is_defaulted
-#define message_user_body                         "| %3n %-29U %7.1mM %4fF %5.1p%% %7.0sKBs |\n"
+#define message_user_body                         "|%2n %-21.21U %7.1mM %4fF %5.1p%% %4.1+MiB/s |\n"
 #endif
 
 #ifndef message_user_footer
