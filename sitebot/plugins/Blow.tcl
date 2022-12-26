@@ -875,7 +875,7 @@ namespace eval ::ngBot::plugin::Blow {
 				if {!$ismask && ![string equal $lastbind $firstword]} {
 					continue
 				}
-				if {![string equal [lindex $item 1] "-|-"] && ![matchattr $handle [lindex $item 1] $target]} {
+				if {![string equal [lindex $item 1] "-|-"] && ![string equal [lindex $item 1] "*|*"] && ![matchattr $handle [lindex $item 1] $target]} {
 					continue
 				}
 				set targchan "*"
