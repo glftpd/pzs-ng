@@ -23,13 +23,24 @@
 # 4. Rehash or restart your eggdrop for the changes to take effect.
 #
 # Changelog:
-# - 20200223 - Sked:	Add average rating as variable (thanks to teqnodude)
-# - 20200222 - Sked:	Use https (thanks to teqnodude)
-# - 20190815 - Sked:	Fix finding shows with newer Tcl packages
-# - 20160310 - Sked:	Fix show_network
-# - 20160117 - Sked:	Cleanup for inclusion in pzs-ng
-# - 20160115 - MrCode:	Refactoring
-# - 20151222 - MrCode:	Revamp TVRage to TVMaze
+# - 20210228 - Teqno: Added the passing of TVMaze link for show and episode to tvmaze.sh
+# - 20210227 - Teqno: Removed the enforcement of http:// to https:// for show_url after the update of TVMaze api
+# - 20210226 - Teqno: Added support for the creation of .imdb and tag file with TVMaze info that require external tvmaze.sh script. To enable set tvmaze(imdbfile) true in the settings below.
+# - 20210219 - TeRRaNoVA: Added support for Sxx / Dxx / SxxDxx / Exx
+# - 20210102 - Teqno/TeRRaNoVA: Releases with 2020+ in releasename couldn't be found due to incorrect regex
+# - 20201219 - Teqno: With the help of sirmarksalot fix for checking next episode number
+# - 20201217 - Teqno: With the help of sirmarksalot releases with date is now supported
+# - 20201214 - Teqno: With the help of sirmarksalot the lookup of releases by specific country is now fixed
+# - 20201103 - Teqno: Changed regex for TVMaze lookup since old regex broke down with certain names
+# - 20201024 - Teqno: Defined arguments for use with tvmaze-nuker and added show_rating as variable passed on shell script
+# - 20201020 - Teqno/TeRRaNoVA: Added imdb-rating, imdb url, language etc with required shell script for nuke
+# - 20200223 - Sked: Add average rating as variable (thanks to teqnodude)
+# - 20200222 - Sked: Use https (thanks to teqnodude)
+# - 20190815 - Sked: Fix finding shows with newer Tcl packages
+# - 20160310 - Sked: Fix show_network
+# - 20160117 - Sked: Cleanup for inclusion in pzs-ng
+# - 20160115 - MrCode: Refactoring
+# - 20151222 - MrCode: Revamp TVRage to TVMaze
 #
 #################################################################################
 
@@ -53,7 +64,7 @@ namespace eval ::ngBot::plugin::TVMaze {
 	set tvmaze(proxyuser) "username"
 	set tvmaze(proxypass) "password"
 	##
-	set tvmaze(sections) { "/site/incoming/tvxvid/" "/site/incoming/tvx264/" }
+	set tvmaze(sections) {}
 	##
 	## Timeout in milliseconds. (default: 3000)
 	set tvmaze(timeout)  3000
@@ -75,6 +86,9 @@ namespace eval ::ngBot::plugin::TVMaze {
 	##
 	## Genre splitter.
 	set tvmaze(splitter) " / "
+	## 
+	## Creation of .imdb file with TVMaze info that require tvmaze.sh external script in /glftpd/bin
+	set tvmaze(imdbfile) false
 	##
 	## Pre line regexp.
 	##  We need to reconstruct the full path to the release. Since not all
@@ -103,8 +117,9 @@ namespace eval ::ngBot::plugin::TVMaze {
 	set ${np}::zeroconvert(%tvmaze_show_id)                   "N/A"
 	set ${np}::zeroconvert(%tvmaze_show_genres)               "N/A"
 	set ${np}::zeroconvert(%tvmaze_show_country)              "N/A"
+	set ${np}::zeroconvert(%tvmaze_show_language)             "N/A"
 	set ${np}::zeroconvert(%tvmaze_show_network)              "N/A"
-	set ${np}::zeroconvert(%tvmaze_show_status)               "N/A"
+	set ${np}::zeroconvert(%tvmaze_show_status)               "ENDED"
 	set ${np}::zeroconvert(%tvmaze_show_latest_title)         "N/A"
 	set ${np}::zeroconvert(%tvmaze_show_latest_episode)       "N/A"
 	set ${np}::zeroconvert(%tvmaze_show_latest_airdate)       "N/A"
@@ -115,10 +130,12 @@ namespace eval ::ngBot::plugin::TVMaze {
 	set ${np}::zeroconvert(%tvmaze_show_type)                 "N/A"
 	set ${np}::zeroconvert(%tvmaze_show_premiered)            "N/A"
 	set ${np}::zeroconvert(%tvmaze_show_started)              "N/A"
-	set ${np}::zeroconvert(%tvmaze_show_ended)                "N/A"
+	set ${np}::zeroconvert(%tvmaze_show_ended)                "Said"
 	set ${np}::zeroconvert(%tvmaze_show_airtime)              "N/A"
 	set ${np}::zeroconvert(%tvmaze_show_runtime)              "N/A"
 	set ${np}::zeroconvert(%tvmaze_show_rating)               "N/A"
+	set ${np}::zeroconvert(%tvmaze_show_imdb)      		  "N/A"
+	set ${np}::zeroconvert(%tvmaze_show_summary)              "N/A"
 	set ${np}::zeroconvert(%tvmaze_episode_url)               "N/A"
 	set ${np}::zeroconvert(%tvmaze_episode_season_episode)    "N/A"
 	set ${np}::zeroconvert(%tvmaze_episode_season)            "N/A"
@@ -153,7 +170,10 @@ namespace eval ::ngBot::plugin::TVMaze {
 		variable scriptName
 		variable scriptFile
 
-		# If string length nonzero, we require TclCurl
+		if {[catch {package require json 1.2}]} {
+			${ns}::Error "\"json\" package not found, unloading script."
+			return -code -1
+		}
 		if {[string length $tvmaze(proxyhost)]} {
 			if {[catch {package require TclCurl}]} {
 				${ns}::Error "\"TclCurl\" package not found, unloading script."
@@ -174,7 +194,7 @@ namespace eval ::ngBot::plugin::TVMaze {
 			set tvmaze(_http_ready) 1
 		}
 
-		set variables(TVMAZE-MSGFULL) "%tvmaze_show_name %tvmaze_show_id %tvmaze_show_genres %tvmaze_show_country %tvmaze_show_network %tvmaze_show_status %tvmaze_show_latest_title %tvmaze_show_latest_episode %tvmaze_show_latest_airdate %tvmaze_show_next_title %tvmaze_show_next_episode %tvmaze_show_next_airdate %tvmaze_show_url %tvmaze_show_type %tvmaze_show_premiered %tvmaze_show_started %tvmaze_show_ended %tvmaze_show_airtime %tvmaze_show_runtime %tvmaze_show_rating %tvmaze_episode_url %tvmaze_episode_season_episode %tvmaze_episode_season %tvmaze_episode_number %tvmaze_episode_original_airdate %tvmaze_episode_title"
+		set variables(TVMAZE-MSGFULL) "%tvmaze_show_name %tvmaze_show_id %tvmaze_show_genres %tvmaze_show_country %tvmaze_show_language %tvmaze_show_network %tvmaze_show_status %tvmaze_show_latest_title %tvmaze_show_latest_episode %tvmaze_show_latest_airdate %tvmaze_show_next_title %tvmaze_show_next_episode %tvmaze_show_next_airdate %tvmaze_show_url %tvmaze_show_type %tvmaze_show_premiered %tvmaze_show_started %tvmaze_show_ended %tvmaze_show_airtime %tvmaze_show_runtime %tvmaze_show_rating %tvmaze_show_imdb %tvmaze_show_summary %tvmaze_episode_url %tvmaze_episode_season_episode %tvmaze_episode_season %tvmaze_episode_number %tvmaze_episode_original_airdate %tvmaze_episode_title"
 		set variables(TVMAZE) "$variables(NEWDIR) $variables(TVMAZE-MSGFULL)"
 		set variables(TVMAZE-PRE) "$variables(PRE) $variables(TVMAZE-MSGFULL)"
 		set variables(TVMAZE-MSGSHOW) $variables(TVMAZE-MSGFULL)
@@ -337,7 +357,50 @@ namespace eval ::ngBot::plugin::TVMaze {
 				}
 
 				if {($empty == 0) || ([string is true -strict $tvmaze(announce-empty)])} {
-					${np}::sndall $target $section [${np}::ng_format $target $section $logData]
+					set listlength [llength $logData]
+					if {$listlength > 32} {
+                                                append rls_name "\"[string map {" " _} [lindex $logData 0]]\""
+                                                append user "\"[string map {" " _} [lindex $logData 1]]\""
+                                                append group "\"[string map {" " _} [lindex $logData 2]]\""
+                                                append tagline "\"[string map {" " _} [lindex $logData 3]]\""
+                                                append show_name "\"[string map {" " _} [lindex $logData 4]]\""
+                                                append show_id "\"[string map {" " _} [lindex $logData 5]]\""
+                                                append show_genres "\"[string map {" " _} [lindex $logData 6]]\""
+                                                append show_country "\"[string map {" " _} [lindex $logData 7]]\""
+						append show_language "\"[string map {" " _} [lindex $logData 8]]\""
+                                                append show_network "\"[string map {" " _} [lindex $logData 9]]\""
+                                                append show_status "\"[string map {" " _} [lindex $logData 10]]\""
+                                                append show_latest_title "\"[string map {" " _} [lindex $logData 11]]\""
+                                                append show_latest_episode "\"[string map {" " _} [lindex $logData 12]]\""
+                                                append show_latest_airdate "\"[string map {" " _} [lindex $logData 13]]\""
+                                                append show_next_title "\"[string map {" " _} [lindex $logData 14]]\""
+                                                append show_next_episode "\"[string map {" " _} [lindex $logData 15]]\""
+                                                append show_next_airdate "\"[string map {" " _} [lindex $logData 16]]\""
+                                                append show_url "\"[string map {" " _} [lindex $logData 17]]\""
+                                                append show_type "\"[string map {" " _} [lindex $logData 18]]\""
+                                                append show_premiered "\"[string map {" " _} [lindex $logData 19]]\""
+                                                append show_started "\"[string map {" " _} [lindex $logData 20]]\""
+                                                append show_ended "\"[string map {" " _} [lindex $logData 21]]\""
+                                                append show_airtime "\"[string map {" " _} [lindex $logData 22]]\""
+                                                append show_runtime "\"[string map {" " _} [lindex $logData 23]]\""
+			    			append show_rating "\"[string map {" " _} [lindex $logData 24]]\""
+						append show_imdb "\"[string map {" " _} [lindex $logData 25]]\""
+						append show_summary "\"[string map {" " _} [lindex $logData 26]]\""
+                                                append ep_url "\"[string map {" " _} [lindex $logData 27]]\""
+                                                append ep_season_episode "\"[string map {" " _} [lindex $logData 28]]\""
+                                                append ep_season "\"[string map {" " _} [lindex $logData 29]]\""
+                                                append ep_number "\"[string map {" " _} [lindex $logData 30]]\""
+                                                append ep_airdate "\"[string map {" " _} [lindex $logData 31]]\""
+						append ep_title "\"[string map {" " _} [lindex $logData 32]]\""
+
+                                                exec /glftpd/bin/tvmaze-nuker.sh $rls_name $show_genres $show_country $show_language $show_network $show_status $show_type $ep_airdate $show_rating
+						if {[string equal $tvmaze(imdbfile) "true"]} {
+							exec /glftpd/bin/tvmaze.sh $rls_name $show_name $show_genres $show_country $show_language $show_network $show_status $show_type $ep_airdate $show_rating $show_imdb $show_summary $show_premiered $show_url $ep_url
+						}
+
+                                        }
+			
+			    		${np}::sndall $target $section [${np}::ng_format $target $section $logData]
 				}
 
 				break
@@ -352,16 +415,16 @@ namespace eval ::ngBot::plugin::TVMaze {
 	proc FindInfo {string logData {strict true}} {
 		variable ns
 		# Check line 268 for correct lindex of episode_url !
-		set output_order [list show_name show_id show_genres show_country show_network show_status \
+		set output_order [list show_name show_id show_genres show_country show_language show_network show_status \
 						show_latest_title show_latest_episode show_latest_airdate \
 						show_next_title show_next_episode show_next_airdate \
 						show_url show_type show_premiered \
-						show_started show_ended show_airtime show_runtime show_rating \
+						show_started show_ended show_airtime show_runtime show_rating show_imdb show_summary \
 						episode_url episode_season_episode episode_season episode_number \
 						episode_original_airdate episode_title]
 
 		set show_str $string
-		if {(![regexp -- {^(.*?)(\d+x\d+|[sS]\d+[eE]\d+).*$} $string -> show_str episode_str]) && ([string is true -strict $strict])} {
+		if {(![regexp -- {^(.*?)(\d{4}\.\d{2}\.\d{2}|[sS]\d+[eE]\d+|[sS]\d+[dD]\d+|[eE]\d+|[dD]\d+|[sS]\d+).*$} $string -> show_str episode_str]) && ([string is true -strict $strict])} {
 			return -code error "Unable to parse season and episode info from \"$string\""
 		}
 
@@ -369,10 +432,10 @@ namespace eval ::ngBot::plugin::TVMaze {
 		set episode_number ""
 		catch {regexp -- {^(\d+)x(\d+)$} $episode_str -> episode_season episode_number}
 		catch {regexp -- {^[sS](\d+)[eE](\d+)$} $episode_str -> episode_season episode_number}
+		catch {regexp -- {^(\d{4})\.(\d{2}\.\d{2})} $episode_str -> episode_season episode_number}
 
 		regsub -all -- {[\._]} $show_str " " show_str
 		set show_str [string trim $show_str]
-
 		array set info [${ns}::GetShowAndEpisode $show_str $episode_season $episode_number]
 
 		foreach key $output_order {
@@ -387,61 +450,102 @@ namespace eval ::ngBot::plugin::TVMaze {
 		return $logData
 	}
 
-	proc GetShowAndEpisode {show season epnumber} {
+	proc GetShowAndEpisode {show season epnumber {year ""} {country ""}} {
 		variable tvmaze
-
-		set data [GetFromApi "https://api.tvmaze.com/singlesearch/shows?embed%5b%5d=previousepisode&embed%5b%5d=nextepisode&q=" $show]
+		regexp {(.*)\s(19[4-9][0-9]|20[0-9][0-9])$} $show -> show year
+		regexp {(.*)\s(AU|US|CA|UK|NZ)$} $show -> show country
+		set data [GetFromApi "https://api.tvmaze.com/search/shows?q=" $show]
 		if {[string equal "Connection" [string range $data 0 9]]} {
 			return -code error $data
 		}
-
+		catch {regsub -all -- {^\[|\]$} $data "" data}
+		catch {regsub -all -- {\}\,\{} $data "\}\{" data}
 		set matches [regexp -inline -nocase -all -- {\"name\":\"(.*?)\"} $data]
 		if {[string length $matches] == 0} {
 			return -code error "No results found for \"$show\""
 		}
+		set data [::json::many-json2dict $data]
+		set matches ""
+		for {set i 0} {$i < [llength $data]} {incr i} {
+			if {$year == "" && $country == ""} {
+				set data [lindex $data 0]
+				set matches 1
+				break
+			}
+			if {$year != ""} {
+				set mazeyr [lindex [split [dict get [dict get [lindex $data $i] show] premiered] -] 0]
+				if {$mazeyr == $year} {
+					set data [lindex $data $i]
+					set matches 1
+					break
+				}
+			}
+			if {$country != ""} {
+				if {$country == "UK"} {set country GB}
+                                if {[dict exists [dict get [lindex $data $i] show] network] && [dict get [dict get [lindex $data $i] show] network] != "null"} {
+                                        set mazecn [dict get [dict get [dict get [dict get [lindex $data $i] show] network] country] code]
+                                } elseif {[dict exists [dict get [lindex $data $i] show] webChannel] && [dict get [dict get [lindex $data $i] show] webChannel] != "null"} {
+                                        if {[dict get [dict get [dict get [lindex $data $i] show] webChannel] country] != "null"} {
+                                                set mazecn [dict get [dict get [dict get [dict get [lindex $data $i] show] webChannel] country] code]
+                                        } else {
+                                                set mazecn "EARTH"
+                                        }
+                                } else {
+                                        set mazecn ""
+                                }
+				if {$mazecn == $country} {
+					set data [lindex $data $i]
+					set matches 1
+					break
+				}
+			}
+		}
+		if {$matches != 1} {
+			return -code error "No results found for \"$show\""
+		}
+		set info(show_language) [dict get [dict get $data show] language]
+                regexp {(\d+)} [dict get [dict get $data show] id] -> info(show_id)
+		set info(show_name) [dict get [dict get $data show] name]
+		set info(show_url) [dict get [dict get $data show] url]
+		set info(show_status) [dict get [dict get $data show] status]
+		set info(show_premiered) [dict get [dict get $data show] premiered]
+		set info(show_type) [dict get [dict get $data show] type]
+		set info(show_summary) [dict get [dict get $data show] summary]
+                regexp {(\d+)} [dict get [dict get $data show] runtime] -> info(show_runtime)
+                regexp {(\d+(\.\d+)?)} [dict get [dict get [dict get $data show] rating] average] -> info(show_rating)
 
-		regexp {\"id\":(\d+)} $data -> info(show_id)
-		regexp {\"name\":\"(.*?)\"} $data -> info(show_name)
-		regexp {\"url\":\"(.*?)\"} $data -> info(show_url)
 		if {[info exists info(show_url)]} {
 			set info(show_url) [regsub {^http:} $info(show_url) "https:"]
 		}
-		regexp {\"status\":\"(.*?)\"} $data -> info(show_status)
-		regexp {\"country\":.*?\"code\":\"(.*?)\"} $data -> info(show_country)
-		regexp {\"premiered\":\"(.*?)\"} $data -> info(show_premiered)
-		regexp {\"type\":\"(.*?)\"} $data -> info(show_type)
-		regexp {\"runtime\":(\d+)} $data -> info(show_runtime)
-		regexp {\"rating\":\{\"average\":(\d+(\.\d+)?)} $data -> info(show_rating)
 
-		# use webchan or network as "show_network"
-		if {[regexp {\"network\":null,} $data] && ![regexp {\"webChannel\":null,} $data]} {
-			regexp {\"webChannel\":.*?\"name\":\"(.*?)\",\"} $data -> info(show_network)
-		} elseif {![regexp {\"network\":null,} $data] && [regexp {\"webChannel\":null,} $data]} {
-			regexp {\"network\":.*?\"name\":\"(.*?)\"} $data -> info(show_network)
+		if {[dict exists [dict get $data show] network] && [dict get [dict get $data show] network] != "null"} {
+			set info(show_country) [dict get [dict get [dict get [dict get $data show] network] country] code]
+			set info(show_network) [dict get [dict get [dict get $data show] network] name]
+		} elseif {[dict exists [dict get $data show] webChannel] && [dict get [dict get $data show] webChannel] != "null"} {
+			if {[dict get [dict get [dict get $data show] webChannel] country] != "null"} {
+				set info(show_country) [dict get [dict get [dict get [dict get $data show] webChannel] country] code]
+			} else {
+				set info(show_country) "EARTH"
+			}
+			set info(show_network) [dict get [dict get [dict get $data show] webChannel] name]
 		}
 
+
+
 		# genre(s)
-		regexp {\"genres\":\[(\".+?)\]} $data -> show_genres
+		set show_genres [dict get [dict get $data show] genres]
 		if {[info exists show_genres]} {
-			set info(show_genres) [list]
-			foreach genre [split $show_genres ","] {
-				lappend info(show_genres) [string range [string trim $genre] 1 end-1]
-			}
+			set info(show_genres) $show_genres
 			set info(show_genres) [join $info(show_genres) $tvmaze(splitter)]
 		}
 
 		# air day(s) time
-		regexp {\"schedule\":\{\"time\":\"(\d.*?)\"} $data -> show_airtime
-		regexp {\"schedule\":.*?\"days\":\[(\".*?)\]} $data -> show_airdays
+		set show_airtime [dict get [dict get [dict get $data show] schedule] time]
+		set show_airdays [dict get [dict get [dict get $data show] schedule] days]
 
 		# day(s) present
 		if {[info exists show_airdays]} {
-			set info(show_airtime) [list]
-			foreach day [split $show_airdays ","] {
-				lappend info(show_airtime) [string range [string trim $day] 1 end-1]
-			}
-
-			# with time available
+			set info(show_airtime) $show_airdays
 			if {[info exists show_airtime]} {
 				set info(show_airtime) "[join $info(show_airtime) $tvmaze(splitter)] $show_airtime"
 			# no time available, join only days
@@ -460,13 +564,12 @@ namespace eval ::ngBot::plugin::TVMaze {
 		}
 
 		# ended year
+		set data [GetFromApi "https://api.tvmaze.com/shows/${info(show_id)}?embed%5b%5d=previousepisode&embed%5b%5d=nextepisode" ""]
 		set show_embedded ""
 		regexp {\"_embedded\":(.*)} $data -> show_embedded
-
 		# latest episode
 		regexp {\"previousepisode\":.*?\"name\":\"(.*?)\",\"} $show_embedded -> info(show_latest_title)
 		regexp {\"previousepisode\":.*?\"airdate\":\"(.*?)\"} $show_embedded -> info(show_latest_airdate)
-
 		# merge episode Ep/Season
 		regexp {\"previousepisode\":.*?\"season\":(\d+),} $show_embedded -> show_latest_episode_season
 		regexp {\"previousepisode\":.*?\"number\":(\d+),} $show_embedded -> show_latest_episode_number
@@ -496,9 +599,20 @@ namespace eval ::ngBot::plugin::TVMaze {
 			}
 		}
 
+		# imdb url
+		regexp {\"externals\":.*?\"imdb\":\"(.*?)\"} $data -> show_imdb
+	    	if {[info exists show_imdb]} {
+			set imdburl [regsub "tt" $show_imdb "https://imdb.com/title/tt"]
+			set info(show_imdb) $imdburl
+		}
+
 		# in case of SXXEXX
 		if {[info exists info(show_id)] && ![string equal "$season" ""] && ![string equal "$epnumber" ""]} {
-			set data [GetFromApi "https://api.tvmaze.com/shows/${info(show_id)}/episodebynumber?season=${season}&number=${epnumber}" ""]
+			if {[regexp -- {^(\d{4})\.(\d{2})\.(\d{2})} ${season}.${epnumber} -> dyear dmonth dday]} {
+		    		set data [GetFromApi "https://api.tvmaze.com/shows/${info(show_id)}/episodesbydate?date=${dyear}-${dmonth}-${dday}" ""]
+		        } else {
+				set data [GetFromApi "https://api.tvmaze.com/shows/${info(show_id)}/episodebynumber?season=${season}&number=${epnumber}" ""]
+		        }			
 			if {[string equal "Connection" [string range $data 0 9]]} {
 				return -code error $data
 			}
@@ -518,7 +632,6 @@ namespace eval ::ngBot::plugin::TVMaze {
 				}
 			}
 		}
-
 		return [array get info]
 	}
 
@@ -530,7 +643,16 @@ namespace eval ::ngBot::plugin::TVMaze {
 
 		if {[string length $tvmaze(proxyhost)]} {
 			if {![string equal "" "$query"]} {
-				set uri "$uri[curl::escape $query]"
+				# Verify if we can use quoteString or the older mapReply
+				# else fallback to the original formatQuery
+				# Use "commands" as quoteString is an alias (of mapReply)
+				if {[string length [info commands ::http::quoteString]]} {
+					set uri "$uri[::http::quoteString $query]"
+				} elseif {[string length [info procs ::http::mapReply]]} {
+					set uri "$uri[::http::mapReply $query]"
+				} else {
+					set uri "$uri[::http::formatQuery $query]"
+				}
 			}
 			curl::transfer -url "$uri" -proxy $tvmaze(proxyhost):$tvmaze(proxyport) -proxytype $tvmaze(proxytype) -proxyuserpwd $tvmaze(proxyuser):$tvmaze(proxypass) -useragent $tvmaze(useragent) -bodyvar token -timeoutms $tvmaze(timeout)
 			set data $token
