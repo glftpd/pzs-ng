@@ -36,7 +36,7 @@
 int 
 main(int argc, char **argv)
 {
-	char		fileext[4];
+	char		fileext[NAME_MAX];
 	char		*name_p = 0;
 	char		*temp_p;
 	char		*target = NULL;
@@ -356,11 +356,9 @@ main(int argc, char **argv)
 		temp_p++;
 	}
 
-	if (temp_p) {
-		while ((signed)strlen(temp_p) - 4 > 0)
-			temp_p++;
-		safe_snprintf(fileext, 4, "%s", temp_p);
-	} else
+	if (temp_p)
+		strlcpy(fileext, temp_p, sizeof(fileext));
+	else
 		*fileext = '\0';
 
 	g.v.misc.release_type = read_headdata(g.v.headpath);

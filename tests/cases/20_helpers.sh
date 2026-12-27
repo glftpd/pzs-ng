@@ -26,6 +26,21 @@ noasan "rescan --normal runs after the file is back" sh -c "cd '$d' && '$RS' --n
 ok "grep -q 'Passed : 2' '$WORK/_out'" "rescan passes both files"
 ok "ls '$d' | grep -q 'COMPLETE'" "rescan marked the release complete again"
 
+# DELE of a file whose extension is longer than three characters
+for ext in flac mpeg; do
+	l=$(mkrel test "Long.Ext.$ext-GRP")
+	for n in 1 2; do echo "long-$ext-$n" > "$stage/f$n.$ext"; done
+	printf "f1.$ext %s\r\nf2.$ext %s\r\n" "$(crc32hex "$stage/f1.$ext")" "$(crc32hex "$stage/f2.$ext")" > "$l/release.sfv"
+	run_zs release.sfv "$l" 0 >/dev/null 2>&1
+	for n in 1 2; do cp "$stage/f$n.$ext" "$l/"; upload "$l" "f$n.$ext" >/dev/null 2>&1; done
+	ok "ls '$l' | grep -q 'COMPLETE'" ".$ext release complete before the DELE"
+	rm "$l/f2.$ext"
+	noasan "postdel handles a DELE of a .$ext" sh -c "cd '$l' && '$PD' 'DELE f2.$ext' u1 g1"
+	ok "[ -e '$l/f2.$ext-missing' ]" "postdel recreated the .$ext -missing marker"
+	ok "! ls '$l' | grep -q 'COMPLETE'" "postdel removed the .$ext complete bar"
+	ok "[ ! -e '$STORAGE$l/headdata.lock' ]" "postdel released the lock after a .$ext"
+done
+
 # SITE UNNUKE: a nuke renamed the dir away from its race data; after the unnuke the
 # ftpd runs postunnuke from the section dir with "site unnuke <rel>" to rebuild it
 rm -rf "$STORAGE$d"
