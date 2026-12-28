@@ -33,4 +33,14 @@ echo "other" > "$d/other.sfv"
 run_zs other.sfv "$d" 0 >"$WORK/o4" 2>&1; rc=$?
 ok "[ $rc -ne 0 ]" "a second .sfv is refused"
 
+# >= 4 GiB file: duration must use the full 64-bit size, not (unsigned int)size
+d3=$(mkrel test Large.File-GRP)
+truncate -s 5368709120 "$d3/big.r00"
+printf 'big.r00 12345678\r\n' > "$d3/release.sfv"
+: > "$LOGF"
+run_zs release.sfv "$d3" 0 >/dev/null 2>&1
+noasan "zipscript-c accepts a 5 GiB file" run_zs big.r00 "$d3" 12345678
+ok "grep 'Large.File-GRP' '$LOGF' | grep -q '1h27m22'" "5 GiB at 1000 KB/s records 5242s duration (not truncated 1048s)"
+rm -f "$d3/big.r00"
+
 summary

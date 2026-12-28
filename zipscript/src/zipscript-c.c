@@ -436,13 +436,13 @@ main(int argc, char **argv)
 		gettimeofday(&g.v.total.stop_time, NULL);
 	} else {
 		g.v.file.size = fileinfo.st_size;
-		d_log("zipscript-c: File size was: %d\n", g.v.file.size);
+		d_log("zipscript-c: File size was: %lld\n", (long long)g.v.file.size);
 		gettimeofday(&g.v.total.stop_time, NULL);
 	}
 
 	d_log("zipscript-c: Setting race times\n");
-	if (g.v.file.size != 0) {
-		unsigned int duration_sec = (unsigned int)(g.v.file.size) / g.v.file.speed;
+	if (g.v.file.size > 0 && g.v.file.speed > 0) {
+		time_t duration_sec = (time_t)((unsigned long long)g.v.file.size / g.v.file.speed);
 		g.v.total.start_time.tv_sec = g.v.total.stop_time.tv_sec - duration_sec;
 		g.v.total.start_time.tv_usec = g.v.total.stop_time.tv_usec;
 	} else {
