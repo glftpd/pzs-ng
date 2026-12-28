@@ -55,13 +55,13 @@ ok "[ -d '$STORAGE$d' ]" "race data exists before RMD"
 noasan "datacleaner handles an RMD" sh -c "cd '$SITE/test' && '$DC' 'RMD Helper.Release-GRP'"
 ok "[ ! -d '$STORAGE$d' ]" "datacleaner removed the race data of the removed dir"
 # DELE inside Sample/ with create_missing_sample_link on (off in the stock config, so
-# postdel is rebuilt with it): the (no-sample) indicator follows the samples left
+# the helpers are rebuilt with it): the (no-sample) indicator follows the samples left
 SB=$WORK/$MODE-sample; rm -rf "$SB"; cp -a "$TREE" "$SB"
 sed -i '/define[ \t]*\(create_missing_sample_link\|check_for_missing_sample_dirs\)[ \t]/d' "$SB/zipscript/conf/zsconfig.h"
 printf '#define create_missing_sample_link TRUE\n#define check_for_missing_sample_dirs "%s/test/"\n' "$SITE" >> "$SB/zipscript/conf/zsconfig.h"
 SBIN=$SB/zipscript/src
-if ! ( cd "$SBIN" && rm -f postdel postdel.o && make -j"$(nproc)" postdel ) >"$SB/s.log" 2>&1; then
-	_no "rebuild postdel with create_missing_sample_link" "$(grep -m1 -E 'error|undefined' "$SB/s.log")"
+if ! ( cd "$SBIN" && for b in postdel rescan postunnuke; do rm -f $b $b.o; done && make -j"$(nproc)" postdel rescan postunnuke ) >"$SB/s.log" 2>&1; then
+	_no "rebuild the helpers with create_missing_sample_link" "$(grep -m1 -E 'error|undefined' "$SB/s.log")"
 else
 	# samplerel SECTION NAME SFV-SUBDIR: complete release with Sample/x.mkv and Sample/y.mkv
 	samplerel(){ s=$(mkrel "$1" "$2"); ind="$SITE/$1/(no-sample)-$2"; rm -f "$ind"; mkdir -p "$s/$3" "$s/Sample"
@@ -102,5 +102,16 @@ else
 	delsample x "unchecked section"; delsample y "unchecked section, last sample"
 	ok "[ ! -L '$ind' ]" "no (no-sample) outside check_for_missing_sample_dirs"
 
+	# a stale indicator goes in any section when the cd's parent has a sample
+	samplerel incoming/games Sample.Stale-GRP CD1
+	ln -s "$s" "$ind"; noasan "rescan runs in CD1" sh -c "cd '$s/CD1' && '$SBIN/rescan'"
+	ok "[ ! -L '$ind' ]" "rescan removed a stale (no-sample)"
+	ln -sfn "$s" "$ind"; noasan "postunnuke runs for CD1" sh -c "cd '$SITE/incoming/games' && '$SBIN/postunnuke' 'site unnuke Sample.Stale-GRP/CD1' u1 g1"
+	ok "[ ! -L '$ind' ]" "postunnuke removed a stale (no-sample)"
+	echo f2 > "$stage/f2.r02"; cp "$stage/f2.r02" "$s/CD1/"
+	printf 'f1.r01 %s\r\nf2.r02 %s\r\n' "$(crc32hex "$stage/f1.r01")" "$(crc32hex "$stage/f2.r02")" > "$s/CD1/release.sfv"
+	sh -c "cd '$s/CD1' && '$SBIN/rescan'" >/dev/null 2>&1
+	ln -sfn "$s" "$ind"; rm "$s/CD1/f2.r02"; noasan "postdel handles a DELE in CD1" sh -c "cd '$s/CD1' && '$SBIN/postdel' 'DELE f2.r02' u1 g1"
+	ok "[ ! -L '$ind' ]" "postdel removed a stale (no-sample) on a DELE in CD1"
 fi
 summary
