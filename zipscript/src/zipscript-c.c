@@ -896,7 +896,7 @@ main(int argc, char **argv)
 				if (deny_double_sfv == TRUE && findfileextcount(dir, ".sfv") > 1 && sfv_compare_size(".sfv", g.v.file.size) > 0) {
 					write_log = g.v.misc.write_log;
 					g.v.misc.write_log = 1;
-					d_log("zipscript-c: DEBUG: sfv_compare_size=%d\n", sfv_compare_size(".sfv", g.v.file.size));
+					d_log("zipscript-c: DEBUG: sfv_compare_size=%lld\n", (long long)sfv_compare_size(".sfv", g.v.file.size));
 					d_log("zipscript-c: No double sfv allowed\n");
 					error_msg = convert(&g.v, g.ui, g.gi, deny_double_msg);
 					writelog(&g, error_msg, general_doublesfv_type);
@@ -918,7 +918,7 @@ main(int argc, char **argv)
 					g.v.misc.write_log = write_log;
 					break;
 				} else if (findfileextcount(dir, ".sfv") > 1 && sfv_compare_size(".sfv", g.v.file.size) > 0) {
-					d_log("zipscript-c: DEBUG: sfv_compare_size=%d\n", sfv_compare_size(".sfv", g.v.file.size));
+					d_log("zipscript-c: DEBUG: sfv_compare_size=%lld\n", (long long)sfv_compare_size(".sfv", g.v.file.size));
 					d_log("zipscript-c: Reading remainders of old sfv\n");
 					readsfv(g.l.sfv, &g.v, 1);
 					cnt = g.v.total.files - g.v.total.files_missing;
@@ -942,7 +942,7 @@ main(int argc, char **argv)
 					g.v.total.files = g.v.total.files_missing = 0;
 				} else {
 					if (!fileexists(g.l.sfv)) {
-						d_log("zipscript-c: DEBUG: sfv_compare_size=%d\n", sfv_compare_size(".sfv", g.v.file.size));
+						d_log("zipscript-c: DEBUG: sfv_compare_size=%lld\n", (long long)sfv_compare_size(".sfv", g.v.file.size));
 						d_log("zipscript-c: Hmm.. Seems the old .sfv was deleted. Allowing new one.\n");
 						unlink(g.l.race);
 					} else

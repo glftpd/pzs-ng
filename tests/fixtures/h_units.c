@@ -392,6 +392,24 @@ static int t_convpct(void)
 	return check(!strcmp(convert(&v, ui, gi, "%3.0p"), "  0"), "0/0 yields 0 instead of nan");
 }
 
+/* convert() / convert_group(): %b must not truncate 64-bit byte counts */
+static int t_convbytes(void)
+{
+	static struct VARS v;
+	static struct USERINFO u, *ui[1];
+	static struct GROUPINFO gr, *gi[1];
+
+	ui[0] = &u; gi[0] = &gr;
+	v.total.size = 5368709120LL;
+	if (check(!strcmp(convert(&v, ui, gi, "%b"), "5368709120"), "convert() %b preserves 5 GiB"))
+		return 1;
+	gr.bytes = 3221225472LL;
+	if (check(!strcmp(convert_group(&v, &gr, "%b", 0), "3221225472"), "convert_group() %b preserves 3 GiB"))
+		return 1;
+	gr.bytes = 5368709120LL;
+	return check(!strcmp(convert_group(&v, &gr, "%b", 0), "5368709120"), "convert_group() %b preserves 5 GiB");
+}
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -415,6 +433,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "dirname")) return t_dirname();
 	if (!strcmp(t, "mirror")) return t_mirror();
 	if (!strcmp(t, "convpct")) return t_convpct();
+	if (!strcmp(t, "convbytes")) return t_convbytes();
 	fprintf(stderr, "unknown test %s\n", t);
 	return 2;
 }

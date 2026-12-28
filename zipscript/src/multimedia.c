@@ -646,13 +646,13 @@ get_flac_audio_info(char *f, struct audio *audio)
 		stat(f, &st);
 
 		if (temp_meta->data.stream_info.total_samples)
-			snprintf(audio->bitrate, sizeof audio->bitrate, "%llu", (st.st_size * temp_meta->data.stream_info.sample_rate) / (125 * temp_meta->data.stream_info.total_samples));
+			snprintf(audio->bitrate, sizeof audio->bitrate, "%llu", (unsigned long long)((st.st_size * temp_meta->data.stream_info.sample_rate) / (125 * temp_meta->data.stream_info.total_samples)));
 
-		d_log("multimedia.c: get_flac_audio_info() - stream info: %d Hz, %d channel(s), %d bits per sample, %d total samples\n", temp_meta->data.stream_info.sample_rate,
+		d_log("multimedia.c: get_flac_audio_info() - stream info: %d Hz, %d channel(s), %d bits per sample, %llu total samples\n", temp_meta->data.stream_info.sample_rate,
 														temp_meta->data.stream_info.channels,
 														temp_meta->data.stream_info.bits_per_sample,
-														temp_meta->data.stream_info.total_samples);
-		d_log("multimedia.c: get_flac_audio_info() - filesize: %llu, bitrate: %s\n", st.st_size, audio->bitrate);
+														(unsigned long long)temp_meta->data.stream_info.total_samples);
+		d_log("multimedia.c: get_flac_audio_info() - filesize: %lld, bitrate: %s\n", (long long)st.st_size, audio->bitrate);
 
 	} else
 		d_log("multimedia.c: get_flac_audio_info() - failed getting stream meta data\n");

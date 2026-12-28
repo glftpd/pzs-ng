@@ -25,4 +25,5 @@ unit banned    "filebanned_match(): CRLF list, last line without newline"
 unit dirname   "extractDirname(): root-level path"
 unit mirror    "complete(): preexisting .message replaced by mirror symlink (message_store_in_mirror on)"
 unit convpct   "convert(): %p never rounds to 100% while files are missing"
+unit convbytes "convert()/convert_group(): %b preserves 64-bit byte counts"
 summary

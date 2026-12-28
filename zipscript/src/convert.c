@@ -254,7 +254,7 @@ convert_group(struct VARS *raceI, struct GROUPINFO *groupI, char *instr, short i
 				out_p += bappend(out_p, out_end, "%*.*s", val1, val2, (char *)groupI->name);
 				break;
 			case 'b':
-				out_p += bappend(out_p, out_end, "%*i", val1, (int)groupI->bytes);
+				out_p += bappend(out_p, out_end, "%*lld", val1, (long long)groupI->bytes);
 				break;
 			case 'k':
 				out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)(groupI->bytes / 1024.));
@@ -535,8 +535,8 @@ convert(struct VARS *raceI, struct USERINFO **userI, struct GROUPINFO **groupI, 
 			}
 				break;
 			case 'b':
-				out_p += bappend(out_p, out_end, "%*u", val1, (unsigned int)raceI->total.size);
-				break;	/* what about files bigger than 4gb? */
+				out_p += bappend(out_p, out_end, "%*lld", val1, (long long)raceI->total.size);
+				break;
 /*			case 'B':
  *				out_p += bappend(out_p, out_end, "\\002");
  *				break;
