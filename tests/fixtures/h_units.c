@@ -366,6 +366,32 @@ static int t_mirror(void)
 	return check(ok2, "stale .message symlink replaced by mirror symlink");
 }
 
+/* convert(): %p must not round up to 100% while files are still missing */
+static int t_convpct(void)
+{
+	static struct VARS v;
+	static struct USERINFO u, *ui[1];
+	static struct GROUPINFO g, *gi[1];
+
+	ui[0] = &u; gi[0] = &g;
+	v.total.files = 200; v.total.files_missing = 1;
+	if (check(!strcmp(convert(&v, ui, gi, "%3.0p"), " 99"), "199/200 rounds to 99, not 100"))
+		return 1;
+	if (check(!strcmp(convert(&v, ui, gi, "%5.1p"), " 99.5"), "199/200 keeps 99.5 with 1 decimal"))
+		return 1;
+	v.total.files = 2000; v.total.files_missing = 1;
+	if (check(!strcmp(convert(&v, ui, gi, "%5.1p"), " 99.9"), "1999/2000 rounds to 99.9, not 100.0"))
+		return 1;
+	v.total.files = 200; v.total.files_missing = 0;
+	if (check(!strcmp(convert(&v, ui, gi, "%3.0p"), "100"), "200/200 reaches 100"))
+		return 1;
+	v.total.files = 3; v.total.files_missing = 1;
+	if (check(!strcmp(convert(&v, ui, gi, "%3.0p"), " 67"), "2/3 keeps normal rounding"))
+		return 1;
+	v.total.files = 0; v.total.files_missing = 0;
+	return check(!strcmp(convert(&v, ui, gi, "%3.0p"), "  0"), "0/0 yields 0 instead of nan");
+}
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -388,6 +414,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "banned")) return t_banned();
 	if (!strcmp(t, "dirname")) return t_dirname();
 	if (!strcmp(t, "mirror")) return t_mirror();
+	if (!strcmp(t, "convpct")) return t_convpct();
 	fprintf(stderr, "unknown test %s\n", t);
 	return 2;
 }
