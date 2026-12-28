@@ -42,7 +42,43 @@ for h in ng-undupe:dupefile ng-deldir:dirlog; do
 	ok "[ \"\$(cat '$WORK/victim.$db')\" = precious ]" "$bin did not write through the planted symlink"
 	ok "[ -f '$WORK/ftp-data/logs/$db' ] && [ ! -L '$WORK/ftp-data/logs/$db' ]" "$bin left $db a regular file"
 	rm -f "$STORAGE/$db.$(id -u)"
+
+	# write failure (EFBIG via RLIMIT_FSIZE): abort without truncating the db
+	python3 -c "import sys; open(sys.argv[1],'wb').write(b'R'*8640)" "$WORK/ftp-data/logs/$db"
+	cp "$WORK/ftp-data/logs/$db" "$WORK/orig.$db"
+	( trap '' XFSZ; ulimit -f 4; "$BIN/$bin" "not-there" ) >"$WORK/_out" 2>&1; rc=$?
+	ok "[ $rc -ne 0 ]" "$bin returns non-zero when rewriting $db hits a write error"
+	ok "cmp -s '$WORK/orig.$db' '$WORK/ftp-data/logs/$db'" "$bin leaves $db intact after a write error"
+	rm -f "$WORK/orig.$db"
 done
+
+# ng-undupe: wait for glftpd's fcntl write lock on dupefile so concurrent appends aren't lost
+if [ -x "$BIN/ng-undupe" ]; then
+	python3 - "$BIN/ng-undupe" "$WORK/ftp-data/logs/dupefile" >"$WORK/_out" 2>&1 <<'PY'
+import fcntl, struct, subprocess, sys, time
+binpath, db = sys.argv[1], sys.argv[2]
+rec = lambda name: struct.pack('<256si25s3x', name.encode(), 1700000000, b'tester')
+open(db, 'wb').write(rec('drop.r00') + rec('keep.r00'))
+f = open(db, 'r+b')
+fcntl.lockf(f.fileno(), fcntl.LOCK_EX)
+p = subprocess.Popen([binpath, 'drop.r00'])
+time.sleep(0.2)
+waited = p.poll() is None
+f.seek(0, 2)
+f.write(rec('concurrent.r00'))
+f.flush()
+fcntl.lockf(f.fileno(), fcntl.LOCK_UN)
+f.close()
+rc = p.wait(timeout=10)
+data = open(db, 'rb').read()
+names = [data[i:i+256].split(b'\0', 1)[0].decode() for i in range(0, len(data), 288)]
+ok = waited and rc == 0 and names == ['keep.r00', 'concurrent.r00']
+print(f"waited={waited} rc={rc} names={names}")
+sys.exit(0 if ok else 1)
+PY
+	rc=$?
+	ok "[ $rc -eq 0 ]" "ng-undupe waits for fcntl F_WRLCK on dupefile and preserves concurrent appends"
+fi
 
 # showlog: dirlog records whose name field has no terminator
 if [ -x "$TREE/sitebot/src/showlog" ]; then

@@ -63,27 +63,72 @@ struct dupeentry {
 #pragma pack(pop)
 #endif
 
+static int
+lock_db(int fd)
+{
+	struct flock fl;
+
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_WRLCK;
+	fl.l_whence = SEEK_SET;
+	fl.l_start = 0;
+	fl.l_len = 0;
+	while (fcntl(fd, F_SETLKW, &fl) == -1) {
+		if (errno != EINTR)
+			return -1;
+	}
+	return 0;
+}
+
+static FILE *
+open_locked_db(const char *path)
+{
+	FILE *fp;
+	struct stat fdst, pathst;
+	int tries;
+
+	for (tries = 0; tries < 64; tries++) {
+		if (!(fp = fopen(path, "r+b")))
+			return NULL;
+		if (lock_db(fileno(fp)) == -1) {
+			fclose(fp);
+			return NULL;
+		}
+		if (fstat(fileno(fp), &fdst) == 0 && stat(path, &pathst) == 0 &&
+		    fdst.st_dev == pathst.st_dev && fdst.st_ino == pathst.st_ino)
+			return fp;
+		/* Replaced while we waited for the lock; reopen the current inode. */
+		fclose(fp);
+	}
+	errno = EAGAIN;
+	return NULL;
+}
+
 int 
 main(int argc, char *argv[])
 {
 	FILE		*fp, *fp2;
 	char		dupename[1024], data2[1024], dupefile[1024];
 	struct dupeentry buffer;
+	int		io_err = 0, saved_errno = 0;
 
 	if (argc != 2) {
 		printf("Please give a filename to undupe as well\n");
 		return 1;
 	}
 
-	strlcpy(dupefile, dupepath, 1024);
-	strlcpy(dupename, argv[1], 1024);
+	strlcpy(dupefile, dupepath, sizeof(dupefile));
+	strlcpy(dupename, argv[1], sizeof(dupename));
 	/* Unpredictable, exclusively-created temp file in the same directory, so a
 	 * local user cannot pre-plant a symlink at a guessable path and have this
 	 * setuid-root helper follow it (fopen "w+b" followed a planted symlink). */
-	snprintf(data2, sizeof(data2), "%s/dupefile.XXXXXX", storage);
+	if ((size_t)snprintf(data2, sizeof(data2), "%s/dupefile.XXXXXX", storage) >= sizeof(data2)) {
+		printf("FATAL ERROR: Tempfile path too long\n");
+		return 1;
+	}
 
-	if (!(fp = fopen(dupefile, "r+b"))) {
-		printf("FATAL ERROR: Unable to open dupefile (%s)\n", dupefile);
+	if (!(fp = open_locked_db(dupefile))) {
+		printf("FATAL ERROR: Unable to open/lock dupefile (%s): %s\n", dupefile, strerror(errno));
 		return 1;
 	}
 	{
@@ -106,55 +151,96 @@ main(int argc, char *argv[])
 		}
 	}
 
-	while (!feof(fp)) {
-		if (fread(&buffer, sizeof(struct dupeentry), 1, fp) < 1)
-			break;
+	while (fread(&buffer, sizeof(struct dupeentry), 1, fp) == 1) {
 		/* If we found the file, delete it */
 		if (strcmp(buffer.filename, dupename) == 0)
-			fflush(fp);
-		/* if not, write it to the new file, if we can */
-		else if (fwrite(&buffer, sizeof(struct dupeentry), 1, fp2) < 1)
+			continue;
+		if (fwrite(&buffer, sizeof(struct dupeentry), 1, fp2) != 1) {
+			io_err = 1;
+			saved_errno = errno;
 			break;
+		}
+	}
+	if (!io_err && ferror(fp)) {
+		io_err = 1;
+		saved_errno = errno;
+	}
+	if (fflush(fp2) != 0 && !io_err) {
+		io_err = 1;
+		saved_errno = errno;
+	}
+	if (fclose(fp2) != 0 && !io_err) {
+		io_err = 1;
+		saved_errno = errno;
 	}
 
-	fclose(fp);
-	fclose(fp2);
+	if (io_err) {
+		printf("FATAL ERROR: Failed while rewriting dupefile (%s): %s\n", dupefile, strerror(saved_errno));
+		unlink(data2);
+		fclose(fp);
+		return 1;
+	}
 
 	/*
-	 * Time to put back the remainder of the dupefile. We try renaming the
-	 * tempfile first, if this fails we try streaming the contents of the
-	 * tempfile to the original file. Streaming will work where renaming
-	 * fails if the directory is not writable for the user.
+	 * Time to put back the remainder of the dupefile while still holding
+	 * the lock on fp. We try renaming the tempfile first; if this fails
+	 * (e.g. EXDEV or non-writable dir) we stream into the locked original.
 	 */
-
 	if (rename(data2, dupefile) == -1) {
-		if (!(fp = fopen(data2, "r+b"))) {
+		FILE *src;
+		off_t written = 0;
+
+		if (!(src = fopen(data2, "rb"))) {
 			printf("FATAL ERROR: Unable to open tempfile (%s)\n", data2);
-			return 1;
-		}
-		if (!(fp2 = fopen(dupefile, "w+b"))) {
-			printf("FATAL ERROR: Unable to write to dupefile (%s)\n", dupefile);
+			unlink(data2);
 			fclose(fp);
 			return 1;
 		}
 
-		while (!feof(fp)) {
-			if (fread(&buffer, sizeof(struct dupeentry), 1, fp) < 1)
+		rewind(fp);
+		clearerr(fp);
+		while (fread(&buffer, sizeof(struct dupeentry), 1, src) == 1) {
+			if (fwrite(&buffer, sizeof(struct dupeentry), 1, fp) != 1) {
+				io_err = 1;
+				saved_errno = errno;
 				break;
-			if (fwrite(&buffer, sizeof(struct dupeentry), 1, fp2) < 1)
-				break;
+			}
+			written += (off_t)sizeof(struct dupeentry);
 		}
+		if (!io_err && ferror(src)) {
+			io_err = 1;
+			saved_errno = errno;
+		}
+		if (fflush(fp) != 0 && !io_err) {
+			io_err = 1;
+			saved_errno = errno;
+		}
+		if (!io_err && ftruncate(fileno(fp), written) == -1) {
+			io_err = 1;
+			saved_errno = errno;
+		}
+		fclose(src);
 
-		fclose(fp);
-		fclose(fp2);
+		if (io_err) {
+			printf("FATAL ERROR: Failed while streaming dupefile (%s): %s\n", dupefile, strerror(saved_errno));
+			unlink(data2);
+			fclose(fp);
+			return 1;
+		}
 
 		if (chmod(dupefile, 0666))
 			printf("WARNING: Failed to chmod %s: %s\n", dupefile, strerror(errno));
 
-		if (unlink(data2) > 0) {
+		if (unlink(data2) != 0) {
 			printf("FATAL ERROR: Unable to delete tempfile (%s)\n", data2);
+			fclose(fp);
 			return 1;
 		}
+	}
+
+	if (fclose(fp) != 0) {
+		printf("FATAL ERROR: Unable to close dupefile (%s): %s\n", dupefile, strerror(errno));
+		return 1;
 	}
 
 	return 0;
