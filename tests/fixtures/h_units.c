@@ -1,8 +1,9 @@
 /* Unit regressions for memory-safety fixes that are hard to reach through a whole
  * zipscript run.  "h_units NAME" runs one check and prints RESULT:PASS or
  * RESULT:FAIL; memory errors are caught by ASan/UBSan, the harness is built with
- * -Dmark_file_as_bad=TRUE and -Wl,--wrap=update_lock. */
+ * -Dmark_file_as_bad=TRUE -Dmessage_store_in_mirror=TRUE and -Wl,--wrap=update_lock. */
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include "zsfunctions.h"
 #include "convert.h"
 #include "stats.h"
@@ -301,6 +302,70 @@ static int t_dirname(void)
 	return check(!strcmp(d, "foo"), "extractDirname(\"/foo\") gives foo");
 }
 
+/* complete() with message_store_in_mirror on: a preexisting .message (regular
+ * file or stale symlink) must be replaced by a symlink into storage. */
+static int t_mirror(void)
+{
+	static GLOBAL g;
+	static struct USERINFO u, *ui[1];
+	static struct GROUPINFO gr, *gi[1];
+	struct stat st;
+	char mirror[PATH_MAX], linkdest[PATH_MAX];
+	ssize_t n;
+	pid_t pid;
+	int status = 0, ok1, ok2;
+
+	strcpy(u.name, "racer"); u.files = 1; u.bytes = 1000; u.speed = 1000;
+	strcpy(gr.name, "GRP"); gr.files = 1; gr.bytes = 1000; gr.users = 1;
+	ui[0] = &u; gi[0] = &gr;
+	g.ui = ui; g.gi = gi;
+	g.v.total.users = g.v.total.groups = 1;
+	g.v.total.files = 1; g.v.total.size = 1000;
+	strcpy(g.l.path, "/mirror-test-rel");
+	g.l.incomplete = "(incomplete)-mirror-test-rel";
+
+	maketempdir(g.l.path);
+	snprintf(mirror, sizeof(mirror), storage "/%s/%s", g.l.path, message_file_name);
+
+	/* case 1: regular local .message already present */
+	unlink(message_file_name);
+	put(message_file_name, "old local");
+	complete(&g, 0);
+	n = readlink(message_file_name, linkdest, sizeof(linkdest) - 1);
+	if (n >= 0) linkdest[n] = '\0';
+	ok1 = lstat(message_file_name, &st) == 0 && S_ISLNK(st.st_mode) &&
+	      n > 0 && !strcmp(linkdest, mirror) &&
+	      stat(mirror, &st) == 0 && st.st_size > 0;
+	if (check(ok1, "preexisting regular .message replaced by mirror symlink")) {
+		unlink(message_file_name);
+		unlink(mirror);
+		return 1;
+	}
+
+	/* case 2: stale symlink pointing elsewhere (e.g. after rename/unnuke);
+	 * run in a child so a failing fopen()->exit(1) is caught as RESULT:FAIL. */
+	unlink(message_file_name);
+	if (symlink("/nonexistent/old-mirror/.message", message_file_name) != 0)
+		return check(0, "create stale symlink");
+	pid = fork();
+	if (pid == 0) {
+		complete(&g, 0);
+		_exit(0);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) < 0)
+		return check(0, "waitpid for stale symlink complete()");
+	n = readlink(message_file_name, linkdest, sizeof(linkdest) - 1);
+	if (n >= 0) linkdest[n] = '\0';
+	ok2 = WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+	      lstat(message_file_name, &st) == 0 && S_ISLNK(st.st_mode) &&
+	      n > 0 && !strcmp(linkdest, mirror) &&
+	      stat(mirror, &st) == 0 && st.st_size > 0;
+
+	unlink(message_file_name);
+	unlink(mirror);
+	return check(ok2, "stale .message symlink replaced by mirror symlink");
+}
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -322,6 +387,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "convrange")) return t_convrange();
 	if (!strcmp(t, "banned")) return t_banned();
 	if (!strcmp(t, "dirname")) return t_dirname();
+	if (!strcmp(t, "mirror")) return t_mirror();
 	fprintf(stderr, "unknown test %s\n", t);
 	return 2;
 }

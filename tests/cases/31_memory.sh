@@ -3,7 +3,7 @@
 # (oversized files, non-default options, error paths), run under ASan/UBSan.
 . "$TESTDIR/lib.sh"
 
-link_harness "$TESTDIR/fixtures/h_units.c" "$WORK/h_units" -Dmark_file_as_bad=TRUE -Wl,--wrap=update_lock \
+link_harness "$TESTDIR/fixtures/h_units.c" "$WORK/h_units" -Dmark_file_as_bad=TRUE -Dmessage_store_in_mirror=TRUE -Wl,--wrap=update_lock \
 	|| { summary; exit 0; }
 cd "$(mktemp -d -p "$WORK")"
 unit(){ noasan "$2" "$WORK/h_units" "$1" ${3:-}; }
@@ -23,4 +23,5 @@ unit unpad     "unpad(): an empty ID3 field"
 unit convrange "convert(): reverse range wider than the list, trailing %"
 unit banned    "filebanned_match(): CRLF list, last line without newline"
 unit dirname   "extractDirname(): root-level path"
+unit mirror    "complete(): preexisting .message replaced by mirror symlink (message_store_in_mirror on)"
 summary
