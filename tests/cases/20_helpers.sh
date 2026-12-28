@@ -54,4 +54,53 @@ rm -rf "$d"
 ok "[ -d '$STORAGE$d' ]" "race data exists before RMD"
 noasan "datacleaner handles an RMD" sh -c "cd '$SITE/test' && '$DC' 'RMD Helper.Release-GRP'"
 ok "[ ! -d '$STORAGE$d' ]" "datacleaner removed the race data of the removed dir"
+# DELE inside Sample/ with create_missing_sample_link on (off in the stock config, so
+# postdel is rebuilt with it): the (no-sample) indicator follows the samples left
+SB=$WORK/$MODE-sample; rm -rf "$SB"; cp -a "$TREE" "$SB"
+sed -i '/define[ \t]*\(create_missing_sample_link\|check_for_missing_sample_dirs\)[ \t]/d' "$SB/zipscript/conf/zsconfig.h"
+printf '#define create_missing_sample_link TRUE\n#define check_for_missing_sample_dirs "%s/test/"\n' "$SITE" >> "$SB/zipscript/conf/zsconfig.h"
+SBIN=$SB/zipscript/src
+if ! ( cd "$SBIN" && rm -f postdel postdel.o && make -j"$(nproc)" postdel ) >"$SB/s.log" 2>&1; then
+	_no "rebuild postdel with create_missing_sample_link" "$(grep -m1 -E 'error|undefined' "$SB/s.log")"
+else
+	# samplerel SECTION NAME SFV-SUBDIR: complete release with Sample/x.mkv and Sample/y.mkv
+	samplerel(){ s=$(mkrel "$1" "$2"); ind="$SITE/$1/(no-sample)-$2"; rm -f "$ind"; mkdir -p "$s/$3" "$s/Sample"
+		cp "$stage/f1.r01" "$s/$3/"; printf 'f1.r01 %s\r\n' "$(crc32hex "$stage/f1.r01")" > "$s/$3/release.sfv"
+		run_zs release.sfv "$s${3:+/$3}" 0 >/dev/null 2>&1; upload "$s${3:+/$3}" f1.r01 >/dev/null 2>&1
+		for n in x y; do echo "$n" > "$s/Sample/$n.mkv"; upload "$s/Sample" "$n.mkv" >/dev/null 2>&1; done; }
+	delsample(){ rm "$s/Sample/$1.mkv"; noasan "postdel handles a DELE in Sample/ ($2)" sh -c "cd '$s/Sample' && '$SBIN/postdel' 'DELE $1.mkv' u1 g1"; }
+
+	samplerel test Sample.Release-GRP ""
+	nfoind="$SITE/test/(no-nfo)-Sample.Release-GRP"; sfvind="$SITE/test/(no-sfv)-Sample.Release-GRP"
+	ln -sfn "$s" "$nfoind"; ln -sfn "$s" "$sfvind"
+	ln -s "$s" "$ind"; delsample x "one sample left"
+	ok "[ ! -L '$ind' ]" "postdel removed a stale (no-sample) while a sample is left"
+	ok "[ -L '$nfoind' ] && [ -L '$sfvind' ]" "postdel in Sample/ kept the release's (no-nfo) and (no-sfv)"
+	rm -f "$ind"; delsample y "last sample"
+	ok "[ -L '$ind' ] && [ '$ind' -ef '$s' ]" "postdel created (no-sample), pointing at the release"
+	ok "ls '$s' | grep -q 'COMPLETE'" "the release itself is still complete"
+	rm -f "$nfoind" "$sfvind"
+
+	samplerel test Sample.CDs-GRP CD1
+	delsample x "cd release"; delsample y "cd release, last sample"
+	ok "[ -L '$ind' ] && [ '$ind' -ef '$s' ]" "postdel created (no-sample) for a release with its sfv in CD1"
+
+	s=$(mkrel test Sample.Zip-GRP); ind="$SITE/test/(no-sample)-Sample.Zip-GRP"; rm -f "$ind"
+	mkdir -p "$s/Sample"; : > "$s/part1.zip"; echo x > "$s/Sample/x.mkv"
+	delsample x "zip release, last sample"
+	ok "[ -L '$ind' ] && [ '$ind' -ef '$s' ]" "postdel created (no-sample) for a zip release"
+
+	samplerel test Sample.Wiped-GRP ""
+	rm "$s"/*.r01 "$s"/*.sfv; delsample x "release being wiped"; delsample y "release being wiped, last sample"
+	ok "[ ! -L '$ind' ]" "no (no-sample) for a release without its sfv or zip"
+
+	samplerel test Sample.DIRFIX-GRP ""
+	delsample x "ignored release"; delsample y "ignored release, last sample"
+	ok "[ ! -L '$ind' ]" "no (no-sample) for a release on the ignore list"
+
+	samplerel incoming/games Sample.Elsewhere-GRP ""
+	delsample x "unchecked section"; delsample y "unchecked section, last sample"
+	ok "[ ! -L '$ind' ]" "no (no-sample) outside check_for_missing_sample_dirs"
+
+fi
 summary

@@ -103,7 +103,8 @@ The slow lane (`70_valgrind`, `71_fuzz`) runs only with `SLOW=1`; otherwise both
 - **sitewho and the suid helpers aren't built in fluffer mode** and aren't tested.
 - **The stock `zsconfig.h.dist` is used for each mode.** Options that are off there get
   unit coverage in `31_memory` where it matters (for example `mark_file_as_bad`), not an
-  end-to-end run.
+  end-to-end run. The exception is `create_missing_sample_link`: `20_helpers` rebuilds
+  postdel with it on and deletes files in `Sample/`.
 
 ## Adding a test
 

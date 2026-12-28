@@ -33,6 +33,43 @@
 # include "strl/strl.h"
 #endif
 
+#if (create_missing_sample_link)
+static int
+dir_has_release_file(DIR *d)
+{
+	return findfileext(d, ".sfv") != NULL || findfileext(d, ".zip") != NULL;
+}
+
+/* Does the release still have an sfv or zip, in its base dir or in a (cd) subdir? */
+static int
+parent_has_release_files(DIR *parent)
+{
+	DIR		*sub;
+	struct dirent	*dp;
+	struct stat	st;
+	char		path[NAME_MAX + 4];
+	int		found = 0;
+
+	if (dir_has_release_file(parent))
+		return 1;
+
+	rewinddir(parent);
+	while (!found && (dp = readdir(parent))) {
+		if (dp->d_name[0] == '.' || insampledir(dp->d_name))
+			continue;
+		if ((size_t)snprintf(path, sizeof(path), "../%s", dp->d_name) >= sizeof(path))
+			continue;
+		if (lstat(path, &st) == -1 || !S_ISDIR(st.st_mode))
+			continue;
+		if ((sub = opendir(path)) == NULL)
+			continue;
+		found = dir_has_release_file(sub);
+		closedir(sub);
+	}
+	return found;
+}
+#endif
+
 int 
 main(int argc, char **argv)
 {
@@ -428,6 +465,10 @@ main(int argc, char **argv)
 			_incomplete = 1;
 		} else {
 			empty_dir = 1;
+#if (create_missing_sample_link)
+			if (g.l.sample_incomplete)
+				unlink(g.l.sample_incomplete);
+#endif
 		}
 		remove_from_race(g.l.race, g.v.file.name, &g.v);
 		break;
@@ -536,6 +577,13 @@ main(int argc, char **argv)
 		}
 		break;
 	}
+
+	/*
+	 * Sample dirs have no race data, so empty_dir gets set above; do not let
+	 * it unlink the parent release's (no-nfo) or (no-sfv) indicators.
+	 */
+	if (insampledir(g.l.path) && !fileexists(g.l.race) && !findfileext(dir, ".sfv"))
+		empty_dir = 0;
 
 	if (empty_dir == 1 && !findfileext(dir, ".sfv")) {
 
@@ -654,6 +702,28 @@ main(int argc, char **argv)
 		g.v.misc.release_type = ftype;
 		move_progress_bar(0, &g.v, g.ui, g.gi);
 	}
+#if (create_missing_sample_link)
+	/* Files in a sample dir have no race data, so the block above never runs for them. */
+	else if (g.l.in_cd_dir && g.l.sample_incomplete && insampledir(g.l.path)) {
+		if (findfileextsub("..", sample_types, sample_list) || matchpartialdirname(missing_sample_check_ignore_list, g.v.misc.release_name, missing_sample_check_ignore_dividers)) {
+			d_log("postdel: Removing missing-sample indicator (if any)\n");
+			remove_sample_indicator(&g);
+		} else if (matchpath(check_for_missing_sample_dirs, g.l.path) && (!matchpath(group_dirs, g.l.path) || create_incomplete_links_in_group_dirs) && parent_has_release_files(parent)) {
+			d_log("postdel: Creating missing-sample indicator (base) %s.\n", g.l.sample_incomplete);
+			/* The indicator points at the release, not at its sample dir. */
+			if ((inc_point[0] = find_last_of(g.l.path, "/")) != g.l.path)
+				*inc_point[0] = '\0';
+			if ((inc_point[1] = find_last_of(g.v.misc.release_name, "/")) != g.v.misc.release_name)
+				*inc_point[1] = '\0';
+			if (create_incomplete_sample())
+				d_log("postdel: Warning: create_incomplete_sample() returned something.\n");
+			if (*inc_point[0] == '\0')
+				*inc_point[0] = '/';
+			if (*inc_point[1] == '\0')
+				*inc_point[1] = '/';
+		}
+	}
+#endif
 
 	d_log("postdel: Releasing memory and removing lock.\n");
 	closedir(dir);
