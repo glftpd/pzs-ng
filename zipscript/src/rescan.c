@@ -611,7 +611,7 @@ main(int argc, char *argv[])
 			if (*ext == '.')
 				ext++;
 
-			if (!update_lock(&g.v, 1, 0)) {
+			if (update_lock(&g.v, 1, 0) <= 0) {
 				d_log("rescan: Another process wants the lock - will comply and remove lock, then exit.\n");
 				closedir(dir);
 				closedir(parent);

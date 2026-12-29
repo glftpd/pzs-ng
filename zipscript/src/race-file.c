@@ -88,7 +88,7 @@ readsfv(const char *path, struct VARS *raceI, int getfcount)
 		return 0;
 	}
 
-	if (!update_lock(raceI, 1, 0)) {
+	if (update_lock(raceI, 1, 0) <= 0) {
 		d_log("readsfv: Lock is suggested removed. Will comply and exit\n");
 		fclose(sfvfile);
 		remove_lock(raceI);
@@ -235,7 +235,7 @@ read_write_leader(const char *path, struct VARS *raceI, struct USERINFO *userI)
 		return;
 	}
 
-	if (!update_lock(raceI, 1, 0)) {
+	if (update_lock(raceI, 1, 0) <= 0) {
 		d_log("read_write_leader: Lock is suggested removed. Will comply and exit\n");
 		close(fd);
 		remove_lock(raceI);
@@ -301,7 +301,7 @@ testfiles(struct LOCATIONS *locations, struct VARS *raceI, int rstatus)
 	count = 0;
 	rd.status = F_NOTCHECKED;
 	while ((fread(&rd, sizeof(RACEDATA), 1, racefile))) {
-		if (!update_lock(raceI, 1, 0)) {
+		if (update_lock(raceI, 1, 0) <= 0) {
 			d_log("testfiles: Lock is suggested removed. Will comply and exit\n");
 			fclose(racefile);
 			remove_lock(raceI);
@@ -460,7 +460,7 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 
 	dir = opendir(".");
 
-	if (!update_lock(raceI, 1, 0)) {
+	if (update_lock(raceI, 1, 0) <= 0) {
 		d_log("copysfv: Lock is suggested removed. Will comply and exit\n");
 		fclose(insfv);
 		if (dir)
@@ -676,7 +676,7 @@ END:
 		closedir(dir);
 	close(outfd);
 	fclose(insfv);
-	if (!update_lock(raceI, 1, type)) {
+	if (update_lock(raceI, 1, type) <= 0) {
 		d_log("copysfv: Lock is suggested removed. Will comply and exit\n");
 		remove_lock(raceI);
 		exit(EXIT_FAILURE);
@@ -709,7 +709,7 @@ create_indexfile(const char *racefile, struct VARS *raceI, char *f)
 		exit(EXIT_FAILURE);
 	}
 
-	if (!update_lock(raceI, 1, 0)) {
+	if (update_lock(raceI, 1, 0) <= 0) {
 		d_log("create_indexfile: Lock is suggested removed. Will comply and exit\n");
 		close(fd);
 		remove_lock(raceI);
@@ -800,7 +800,7 @@ readrace(const char *path, struct VARS *raceI, struct USERINFO **userI, struct G
 
 	if ((fd = open(path, O_RDONLY)) != -1) {
 
-		if (!update_lock(raceI, 1, 0)) {
+		if (update_lock(raceI, 1, 0) <= 0) {
 			d_log("readrace: Lock is suggested removed. Will comply and exit\n");
 			close(fd);
 			remove_lock(raceI);
@@ -855,7 +855,7 @@ writerace(const char *path, struct VARS *raceI, unsigned int crc, unsigned char 
 		}
 	}
 
-	if (!update_lock(raceI, 1, 0)) {
+	if (update_lock(raceI, 1, 0) <= 0) {
 		d_log("writerace: Lock is suggested removed. Will comply and exit\n");
 		close(fd);
 		remove_lock(raceI);
@@ -997,39 +997,21 @@ verify_racedata(const char *path, struct VARS *raceI)
 	return 1;
 }
 
-bool 
-create_lock_link(struct VARS *raceI) {
-	int cnt;
-	char lockfile[PATH_MAX + 1];
-	struct stat lock_stat;
+static int
+lock_headdata(int fd)
+{
+	struct flock fl;
 
-	safe_snprintf(lockfile, sizeof(lockfile), "%s.lock", raceI->headpath);
-	if (!stat(lockfile, &lock_stat) && (time(NULL) - lock_stat.st_ctime >= max_seconds_wait_for_lock * 5)) {
-		unlink(lockfile);
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_WRLCK;
+	fl.l_whence = SEEK_SET;
+	fl.l_start = 0;
+	fl.l_len = 0;
+	while (fcntl(fd, F_SETLKW, &fl) == -1) {
+		if (errno != EINTR)
+			return -1;
 	}
-
-	cnt = 0;
-
-	while (cnt < 10 && link(raceI->headpath, lockfile)) {
-		cnt++;
-		d_log("create_lock: link failed (%d/10) - sleeping .1 seconds: %s\n", cnt, strerror(errno));
-		usleep(100000);
-	}
-
-	if (cnt == 10 && stat(lockfile, &lock_stat)) {
-		d_log("create_lock: link failed: %s\n", strerror(errno));
-		return false;
-	}
-
-	d_log_ext("create_lock", "link ok.\n");
-	return true;
-}
-
-void
-remove_lock_link(struct VARS *raceI) {
-	char lockfile[PATH_MAX + 1];
-	safe_snprintf(lockfile, sizeof(lockfile), "%s.lock", raceI->headpath);
-	unlink(lockfile);
+	return 0;
 }
 
 
@@ -1063,14 +1045,20 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 		exit(EXIT_FAILURE);
 	}
 
-	if (!create_lock_link(raceI)) {
+	if (lock_headdata(fd) == -1) {
+		d_log_ext("create_lock", "fcntl lock failed: %s\n", strerror(errno));
 		close(fd);
 		return -1;
 	}
 
-	fstat(fd, &head_stat);
+	memset(&hd, 0, sizeof(hd));
+	if (fstat(fd, &head_stat) == -1) {
+		d_log_ext("create_lock", "fstat() failed: %s\n", strerror(errno));
+		close(fd);
+		return -1;
+	}
 
-	if (!head_stat.st_size) {
+	if (head_stat.st_size < (off_t)sizeof(HEADDATA)) {
 		d_log_ext("create_lock", "no previous head file found, initializing new head file.\n");
 		hd.data_version = sfv_version;
 		raceI->data_type = hd.data_type = 0;
@@ -1080,6 +1068,7 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 		hd.data_qcurrent = 0;
 		raceI->misc.data_completed = hd.data_completed = 0;
 		hd.data_pid = current_pid;
+		lseek(fd, 0L, SEEK_SET);
 		if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
 			d_log_ext("create_lock", "write failed: %s\n", strerror(errno));
 		}
@@ -1089,24 +1078,22 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 		return 0;
 	}
 
-	if (read(fd, &hd, sizeof(HEADDATA)) == -1) {
+	if (read(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
 		d_log_ext("create_lock", "read() failed: %s\n", strerror(errno));
 		close(fd);
-		remove_lock_link(raceI);
 		return -1;
 	}
 
 	if (hd.data_version != sfv_version) {
 		d_log_ext("create_lock", "version of datafile mismatch. Stopping and suggesting a cleanup.\n");
 		close(fd);
-		remove_lock_link(raceI);
 		return 1;
 	}
 	
 	raceI->misc.release_type = hd.data_type;
 	raceI->misc.data_completed = hd.data_completed;
 
-	if (!hd.data_pid || !is_process_running(hd.data_pid)) {
+	if (hd.data_in_use && (!hd.data_pid || !is_process_running(hd.data_pid))) {
 		if (hd.data_pid) {
 			d_log_ext("create_lock", "re-using head file, previously set pid %d is not running anymore, unlocking.\n", hd.data_pid);
 		} else {
@@ -1116,7 +1103,7 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 		raceI->data_incrementor = hd.data_incrementor = 1;
 		raceI->data_queue = hd.data_queue = 0;
 		hd.data_qcurrent = 0;
-		hd.data_pid = (unsigned int)getpid();
+		hd.data_pid = current_pid;
 
 		lseek(fd, 0L, SEEK_SET);
 		if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
@@ -1134,6 +1121,7 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 		hd.data_qcurrent = 0;
 	} else if (hd.data_in_use) {
 		d_log_ext("create_lock", "lock is currently active by %d.\n", hd.data_pid);
+		raceI->data_incrementor = hd.data_incrementor;
 		if (force_lock == 3) {				/* we got a request to queue a lock if active */
 			hd.data_queue++;			/* we increment the number in the queue */
 			raceI->data_queue = hd.data_queue;	/* we give the current queue number to the calling process */
@@ -1145,17 +1133,12 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 			d_log_ext("create_lock", "lock active - putting you in queue. (%d/%d)\n", hd.data_qcurrent, hd.data_queue);
 		}
 
-		remove_lock_link(raceI);
 		close(fd);
 		return hd.data_in_use;
 	} else {
 		d_log_ext("create_lock", "lock is currently inactive.\n");
-		// force_lock == 3 only when queue is 0, so we can queue newly
-		if (force_lock == 3 && hd.data_queue > hd.data_qcurrent) {
-			/* 
-			We got a request to queue a lock, and there seems to be others in queue since data_queue != data_qcurrent.
-			We will not allow the process to lock, but wait for the queued process to do so.
-			*/
+		/* force_lock == 3 only when queue is 0, so queue behind existing waiters */
+		if (force_lock == 3 && hd.data_queue > 0 && hd.data_queue >= hd.data_qcurrent) {
 			d_log_ext("create_lock", "requested to queue but earlier queued requests exist, not locking!\n");
 			hd.data_queue++;
 			raceI->data_queue = hd.data_queue;
@@ -1166,17 +1149,14 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 			}
 			d_log_ext("create_lock", "putting you in queue. (%d/%d)\n", hd.data_qcurrent, hd.data_queue);
 
-			remove_lock_link(raceI);
 			close(fd);
-			return -1;				
+			return -1;
 		} else if (force_lock == 0 && hd.data_queue && (queue > hd.data_qcurrent)) {
-									/* seems there is a queue, and the calling process' place in */
-									/* the queue is still less than current. */
-			raceI->data_incrementor = hd.data_incrementor;	/* feed back the current incrementor */
+			/* there is a queue and it is not this process' turn yet */
+			raceI->data_incrementor = hd.data_incrementor;
 
-			remove_lock_link(raceI);			
 			close(fd);
-			return -1;				
+			return -1;
 		}
 	}
 
@@ -1189,7 +1169,7 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 	}
 	
 	raceI->data_incrementor = hd.data_incrementor;
-	hd.data_pid = (unsigned int)getpid();
+	hd.data_pid = current_pid;
 
 	lseek(fd, 0L, SEEK_SET);
 	if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
@@ -1210,21 +1190,37 @@ remove_lock(struct VARS *raceI)
 	int			fd;
 	HEADDATA	hd;
 
+	if (!raceI->headpath[0] || !raceI->data_in_use) {
+		d_log_ext("remove_lock", "lock not removed - no lock was set\n");
+		return;
+	}
+
 	if ((fd = open(raceI->headpath, O_RDWR, 0666)) == -1) {
 		d_log_ext("remove_lock", "open(%s): %s\n", raceI->headpath, strerror(errno));
-		exit(EXIT_FAILURE);
+		raceI->data_in_use = 0;
+		return;
 	}
 
-	if (!raceI->data_in_use) {
-		d_log_ext("remove_lock", "lock not removed - no lock was set\n");
-		hd.data_queue = 0;
-		hd.data_qcurrent = 0;
+	if (lock_headdata(fd) == -1) {
+		d_log_ext("remove_lock", "fcntl lock failed: %s\n", strerror(errno));
+		close(fd);
+		raceI->data_in_use = 0;
+		return;
 	}
 
-	if (read(fd, &hd, sizeof(HEADDATA)) == -1) {
+	memset(&hd, 0, sizeof(hd));
+	if (read(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
 		d_log_ext("remove_lock", "read() failed: %s\n", strerror(errno));
-		hd.data_queue = 0;
-		hd.data_qcurrent = 0;
+		close(fd);
+		raceI->data_in_use = 0;
+		return;
+	}
+
+	if (hd.data_in_use && hd.data_pid && hd.data_pid != (unsigned int)getpid()) {
+		d_log_ext("remove_lock", "not removing lock owned by pid %d\n", hd.data_pid);
+		close(fd);
+		raceI->data_in_use = 0;
+		return;
 	}
 
 	hd.data_in_use = 0;
@@ -1251,8 +1247,8 @@ remove_lock(struct VARS *raceI)
 		d_log_ext("remove_lock", "write failed: %s\n", strerror(errno));
 	}
 	close(fd);
+	raceI->data_in_use = 0;
 
-	remove_lock_link(raceI);
 	d_log_ext("remove_lock", "queue %d/%d\n", hd.data_qcurrent, hd.data_queue);
 }
 
@@ -1262,7 +1258,7 @@ remove_lock(struct VARS *raceI)
  *   if counter == 0 a suggested lock-removal will be written. if >0 it's used as normal.
  *   if datatype != 0, this datatype will be written.
  *
- *  return: 0 - lock remove suggested
+ *  return: >0 ok, 0 lock remove suggested, -1 lock owned by another process
  */
 
 int
@@ -1274,10 +1270,10 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 
 	if (!raceI->headpath[0]) {
 		d_log_ext("update_lock", "variable 'headpath' empty - assuming no lock is set\n");
-		return -1;
+		return 1;
 	}
 
-	if (!raceI->data_in_use) {
+	if (!raceI->data_in_use && counter) {
 		d_log_ext("update_lock", "not updating lock - no lock set\n");
 		return 1;
 	}
@@ -1288,16 +1284,21 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 		exit(EXIT_FAILURE);
 	}
 
-	if (read(fd, &hd, sizeof(HEADDATA)) == -1) {
+	if (lock_headdata(fd) == -1) {
+		d_log_ext("update_lock", "fcntl lock failed: %s\n", strerror(errno));
+		close(fd);
+		return -1;
+	}
+
+	if (read(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
 		d_log_ext("update_lock", "read() failed: %s\n", strerror(errno));
-		// if no data can be read, no proper header exists, exit
 		close(fd);
 		remove_lock(raceI);
 		return 1;
 	}
 
 	if (hd.data_version != sfv_version) {
-		d_log_ext("create_lock", "version of datafile mismatch. Stopping and suggesting a cleanup.\n");
+		d_log_ext("update_lock", "version of datafile mismatch. Stopping and suggesting a cleanup.\n");
 		close(fd);
 		remove_lock(raceI);
 		return 1;
@@ -1316,12 +1317,6 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 	unsigned int current_pid = (unsigned int) getpid();
 	if (hd.data_pid != current_pid && counter) {
 		d_log_ext("update_lock", "Oops! Race condition - another process has the lock. pid: %d != %d\n", hd.data_pid, current_pid);
-		hd.data_incrementor++;
-		hd.data_queue = raceI->data_queue - 1;
-		lseek(fd, 0L, SEEK_SET);
-		if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
-			d_log_ext("update_lock", "write failed: %s\n", strerror(errno));
-		}
 		close(fd);
 		return -1;
 	}

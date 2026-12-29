@@ -303,7 +303,7 @@ get_stats(struct VARS *raceI, struct USERINFO **userI)
 		if (!S_ISDIR(fileinfo.st_mode) && fileinfo.st_size) {
 #endif
 
-			if (!update_lock(raceI, 1, 0)) {
+			if (update_lock(raceI, 1, 0) <= 0) {
 				d_log("get_stats: Lock is suggested removed. Will comply and exit\n");
 				close(fd);
 				remove_lock(raceI);

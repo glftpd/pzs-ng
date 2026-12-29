@@ -17,4 +17,10 @@ crashed=0; for p in $pids; do wait "$p" || { c=$?; [ "$c" -ge 128 ] && crashed=1
 ok "[ $crashed -eq 0 ]" "no concurrent zipscript-c run crashed (signal)"
 ok "! grep -qiE 'AddressSanitizer|runtime error' $WORK/race.* 2>/dev/null" "no sanitizer trip under concurrency"
 ok "[ -f '$STORAGE$d/headdata' ]" "race state intact after concurrent runs"
+if link_harness "$TESTDIR/fixtures/h_lock.c" "$WORK/h_lock"; then
+	noasan "release lock: contended create_lock and unowned remove_lock keep holder intact" \
+		"$WORK/h_lock" contended "$SITE/test/Lock.Contended-GRP"
+	noasan "release lock: 6 concurrent workers keep mutual exclusion" \
+		"$WORK/h_lock" mutex "$SITE/test/Lock.Mutex-GRP" "$WORK/crit.active"
+fi
 summary

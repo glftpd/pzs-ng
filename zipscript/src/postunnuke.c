@@ -437,7 +437,7 @@ main(int argc, char *argv[])
 			if (*ext == '.')
 				ext++;
 
-			if (!update_lock(&g.v, 1, 0)) {
+			if (update_lock(&g.v, 1, 0) <= 0) {
 				d_log("ng-post_unnuke: Another process wants the lock - will comply and remove lock, then exit.\n");
 				remove_lock(&g.v);
 				exit(EXIT_FAILURE);
