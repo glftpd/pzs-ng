@@ -98,7 +98,7 @@ main(int argc, char *argv[])
 			new_group = (int)get_glgid(GROUPFILE, argv[8]);
 	}
 
-	if (((int)strlen(argv[9]) < PATH_MAX) && (new_user < 65536) && (new_group < 65535)) {
+	if (((int)strlen(argv[9]) < PATH_MAX) && (new_user >= 0) && (new_user < 65536) && (new_group >= 0) && (new_group < 65535)) {
 		sprintf(my_path, "%s", argv[9]);
 	} else {
 		printf("%s - Error in argument(s)\n", argv[0]);
@@ -153,13 +153,16 @@ matchpath2(char *instr, char *path)
 {
 	int pos = 0, c = 0;
 
+	if ((int)strlen(instr) < 2 || (int)strlen(path) < 2)
+		return 0;
+
 	do {
 		switch (*instr) {
 		case 0:
 		case ' ':
-			if ((int)strlen(path) == pos - 1 && *(path + pos - 2) != '/' && *(instr - 1) == '/')
+			if (pos > 0 && (int)strlen(path) == pos - 1 && *(path + pos - 2) != '/' && *(instr - 1) == '/')
 				c = 1;
-			if (!strncmp(instr - pos, path, pos - c)) {
+			if (pos > 0 && !strncmp(instr - pos, path, pos - c)) {
 				if (*(instr - 1) == '/')
 					return 1;
 				if ((int)strlen(path) >= pos) {
@@ -167,7 +170,7 @@ matchpath2(char *instr, char *path)
 						return 1;
 				} else
 					return 1;
-                        }
+			}
 			c = 0;
 			pos = 0;
 			break;
@@ -180,36 +183,71 @@ matchpath2(char *instr, char *path)
 	return 0;
 }
 
-static short int allowed_path(char *path)
+static short int
+path_in_allowed_dirs(char *path)
+{
+	return matchpath2(group_dirs, path) || matchpath2(zip_dirs, path) || matchpath2(sfv_dirs, path);
+}
+
+static short int
+resolve_allowed_path(const char *path, char *resolved, size_t rsize)
 {
 	struct stat st;
+	char clean[PATH_MAX], buf[PATH_MAX];
+	size_t len;
 
-	if (matchpath2(group_dirs, path) || matchpath2(zip_dirs, path) || matchpath2(sfv_dirs, path)) {
-		if (lstat(path, &st) == 0 && S_ISLNK(st.st_mode))
-			return 0;
-		return 1;
-	}
-	return 0;
+	if (!path || !*path)
+		return 0;
+	len = strlen(path);
+	if (len >= sizeof(clean))
+		return 0;
+	memcpy(clean, path, len + 1);
+	/* Strip trailing slashes so lstat() inspects a symlink target itself. */
+	while (len > 1 && clean[len - 1] == '/')
+		clean[--len] = '\0';
+	if (lstat(clean, &st) != 0 || S_ISLNK(st.st_mode))
+		return 0;
+	if (realpath(clean, buf) == NULL)
+		return 0;
+	if (!path_in_allowed_dirs(buf))
+		return 0;
+	if (strlen(buf) >= rsize)
+		return 0;
+	strcpy(resolved, buf);
+	return 1;
 }
 
 int 
 myscandir(char *my_path, char *my_name)
 {
-	if (!allowed_path(my_path)) {
+	char resolved[PATH_MAX], cwd[PATH_MAX];
+	int entries;
+
+	if (!resolve_allowed_path(my_path, resolved, sizeof(resolved))) {
 		printf("%s - Error: %s is not in allowed paths or is a symlink.\n", my_name, my_path);
 		return 1;
 	}
-	if (chdir(my_path) != -1) {
+	if (chdir(resolved) != -1) {
+		if (!getcwd(cwd, sizeof(cwd)) || !path_in_allowed_dirs(cwd)) {
+			printf("%s - Error: %s is not in allowed paths or is a symlink.\n", my_name, my_path);
+			return 1;
+		}
 		if (direntries > 0) {
 			while (direntries--) {
 				ng_free3(dirlist[direntries]);
 			}
 			ng_free3(dirlist);
 		}
-		direntries = scandir(".", &dirlist, selector3, alphasort);
+		entries = scandir(".", &dirlist, selector3, alphasort);
+		if (entries < 0) {
+			direntries = 0;
+			printf("%s - Error: Unable to scan %s : %s\n", my_name, resolved, strerror(errno));
+			return 1;
+		}
+		direntries = (unsigned int)entries;
 		return 0;
 	} else {
-		printf("%s - Error: Unable to chdir to %s : %s\n", my_name, my_path, strerror(errno));
+		printf("%s - Error: Unable to chdir to %s : %s\n", my_name, resolved, strerror(errno));
 		return 1;
 	}
 }
@@ -218,6 +256,8 @@ int
 myscan(int my_result, int new_user, int new_group, int user_flag, int group_flag, int files_flag, int dir_flag, char *my_path, char *my_name)
 {
 	int		my_total = 0;
+	int		fd;
+	char		resolved[PATH_MAX], cwd[PATH_MAX];
 
 	/* change the uid or gid depending on the flag */
 	if (user_flag == 0) {
@@ -230,22 +270,34 @@ myscan(int my_result, int new_user, int new_group, int user_flag, int group_flag
 		if (!myscandir(my_path, my_name)) {
 			n = direntries;
 			while (n--) {
-				my_total += close(open(dirlist[n]->d_name, O_NONBLOCK | O_NOFOLLOW));
-				if (new_user != 0 && new_group != 0) {
-					if (lchown(dirlist[n]->d_name, new_user, new_group) == -1) {
-						printf("%s - Warning: Failed to chown() %s: %s\n", my_name, dirlist[n]->d_name, strerror(errno));
+				fd = open(dirlist[n]->d_name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+				if (fd != -1) {
+					if (new_user != 0 && new_group != 0) {
+						if (fchown(fd, new_user, new_group) == -1) {
+							printf("%s - Warning: Failed to chown() %s: %s\n", my_name, dirlist[n]->d_name, strerror(errno));
+						}
 					}
+					my_total += close(fd);
+				} else {
+					my_total += -1;
 				}
 			}
 			if ((my_result == 0) && (dir_flag == 1)) {
-				if (!allowed_path(my_path)) {
+				if (!getcwd(cwd, sizeof(cwd)) || !path_in_allowed_dirs(cwd)) {
 					printf("%s - Error: %s is not in allowed paths or is a symlink.\n", my_name, my_path);
 					return 1;
 				}
-				if (new_user != 0 && new_group != 0) {
-					if (lchown(my_path, new_user, new_group) == -1) {
-						printf("%s - Warning: Failed to chown() %s: %s\n", my_name, my_path, strerror(errno));
+				fd = open(".", O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+				if (fd != -1) {
+					if (new_user != 0 && new_group != 0) {
+						if (fchown(fd, new_user, new_group) == -1) {
+							printf("%s - Warning: Failed to chown() %s: %s\n", my_name, cwd, strerror(errno));
+						}
 					}
+					close(fd);
+				} else {
+					printf("%s - Error: Unable to read dir %s\n", my_name, cwd);
+					return 1;
 				}
 			}
 			return my_total;
@@ -254,19 +306,21 @@ myscan(int my_result, int new_user, int new_group, int user_flag, int group_flag
 		}
 	} else {
 		if (dir_flag == 1) {
-			if (!allowed_path(my_path)) {
+			if (!resolve_allowed_path(my_path, resolved, sizeof(resolved))) {
 				printf("%s - Error: %s is not in allowed paths or is a symlink.\n", my_name, my_path);
 				return 1;
 			}
-			my_result = close(open(my_path, O_NONBLOCK | O_NOFOLLOW));
-			if (my_result == 0) {
+			fd = open(resolved, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+			if (fd != -1) {
 				if (new_user != 0 && new_group != 0) {
-					if (lchown(my_path, new_user, new_group) == -1) {
-						printf("%s - Warning: Failed to chown() %s: %s\n", my_name, my_path, strerror(errno));
+					if (fchown(fd, new_user, new_group) == -1) {
+						printf("%s - Warning: Failed to chown() %s: %s\n", my_name, resolved, strerror(errno));
 					}
 				}
+				my_result = close(fd);
 			} else {
-				printf("%s - Error: Unable to read file %s\n", my_name, my_path);
+				my_result = -1;
+				printf("%s - Error: Unable to read file %s\n", my_name, resolved);
 			}
 		}
 		return my_result;

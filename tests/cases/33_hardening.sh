@@ -80,6 +80,32 @@ PY
 	ok "[ $rc -eq 0 ]" "ng-undupe waits for fcntl F_WRLCK on dupefile and preserves concurrent appends"
 fi
 
+# ng-chown: reject .. traversal, intermediate symlinks, and symlink targets with trailing '/'
+if [ -x "$BIN/ng-chown" ]; then
+	if ( cd "$BIN" && F=$(sed -n 's/^CFLAGS=//p' Makefile) && L=$(sed -n 's/^LDFLAGS=//p' Makefile) &&
+	     ${CC:-gcc} $F -Dallow_uid_change_in_ng_chown=TRUE -Dallow_gid_change_in_ng_chown=TRUE \
+	     -Dallow_files_chown_in_ng_chown=TRUE -Dallow_dir_chown_in_ng_chown=TRUE \
+	     -Wno-error -o "$WORK/ng-chown-en" ng-chown.c $L ) >"$WORK/ng-chown.log" 2>&1; then
+		cd_rel=$(mkrel test Chown.Rel-GRP)
+		echo inside > "$cd_rel/inside.txt"
+		echo outside > "$WORK/outside.txt"
+		ln -sfn "$WORK" "$SITE/test/escape_dir"
+		ln -sfn "$cd_rel" "$SITE/test/link_in"
+
+		"$WORK/ng-chown-en" 1000 1000 1 1 0 1 - - "$SITE/test/../../outside.txt" >"$WORK/_out" 2>&1; rc=$?
+		ok "[ $rc -ne 0 ] && grep -q 'not in allowed paths' '$WORK/_out'" "ng-chown rejects .. path traversal"
+		"$WORK/ng-chown-en" 1000 1000 1 1 0 1 - - "$SITE/test/escape_dir/outside.txt" >"$WORK/_out" 2>&1; rc=$?
+		ok "[ $rc -ne 0 ] && grep -q 'not in allowed paths' '$WORK/_out'" "ng-chown rejects intermediate symlink traversal"
+		"$WORK/ng-chown-en" 1000 1000 1 1 0 1 - - "$SITE/test/link_in/" >"$WORK/_out" 2>&1; rc=$?
+		ok "[ $rc -ne 0 ] && grep -q 'not in allowed paths' '$WORK/_out'" "ng-chown rejects symlink target with trailing slash"
+		"$WORK/ng-chown-en" 1000 1000 1 1 0 1 - - "$cd_rel/inside.txt" >"$WORK/_out" 2>&1
+		ok "! grep -q 'not in allowed paths' '$WORK/_out'" "ng-chown accepts a regular file inside an allowed dir"
+		rm -f "$SITE/test/escape_dir" "$SITE/test/link_in" "$WORK/outside.txt"
+	else
+		_no "build ng-chown with allow_* enabled" "$(grep -m1 -E 'error|undefined' "$WORK/ng-chown.log")"
+	fi
+fi
+
 # showlog: dirlog records whose name field has no terminator
 if [ -x "$TREE/sitebot/src/showlog" ]; then
 	sl="$WORK/showlog"; mkdir -p "$sl/ftp-data/logs"
