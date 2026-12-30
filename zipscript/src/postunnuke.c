@@ -220,7 +220,6 @@ main(int argc, char *argv[])
 				}
 			}
 		}
-		usleep(10000);
 		if (update_lock(&g.v, 1, 0) != -1)
 			break;
 	}
