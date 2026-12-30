@@ -646,6 +646,7 @@ LZLIB_NG
 LCRYPTO
 LCRYPT
 STATIC
+HARDEN_LDFLAGS
 INSTALLPATH
 ALTWHO
 NOFORMAT
@@ -1391,6 +1392,7 @@ Optional Features:
                           output on single user who lookups
   --disable-flac          disable flacinfo support
   --enable-static         enable static linking of zs-c
+  --disable-hardening     disable compiler and linker hardening flags
   --enable-gl132          disable autodetect of glversion, and compile bot
                           binaries for glftpd 1.32
   --enable-gl200          disable autodetect of glversion, and compile bot
@@ -5099,6 +5101,132 @@ printf "%s\n" "NOTICE: linking statically (--enable-static)." >&6; }
 else
   { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: NOTICE: linking dynamically." >&5
 printf "%s\n" "NOTICE: linking dynamically." >&6; }
+fi
+
+HARDEN_LDFLAGS=""
+# Check whether --enable-hardening was given.
+if test ${enable_hardening+y}
+then :
+  enableval=$enable_hardening; enable_hardening="$enableval"
+else case e in #(
+  e) enable_hardening="yes" ;;
+esac
+fi
+
+if test "x$enable_hardening" != "xno"; then
+  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for -fstack-protector-strong" >&5
+printf %s "checking for -fstack-protector-strong... " >&6; }
+  saved_CFLAGS="$CFLAGS"
+  CFLAGS="$CFLAGS -fstack-protector-strong"
+  cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+int main (void) { char b[16]; b[0] = 0; return b[0]; }
+_ACEOF
+  if ac_fn_c_try_link "$LINENO"
+  then :
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf "%s\n" "yes" >&6; }
+  else case e in #(
+    e) CFLAGS="$saved_CFLAGS"
+       { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf "%s\n" "no" >&6; } ;;
+  esac
+  fi
+  rm -f core conftest.err conftest.$ac_objext conftest.beam conftest$ac_exeext conftest.$ac_ext
+
+  case " $CFLAGS " in
+    *" -fsanitize="*|*" -O0 "*|*" -D_FORTIFY_SOURCE"*) ;;
+    *)
+      { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for -D_FORTIFY_SOURCE=2" >&5
+printf %s "checking for -D_FORTIFY_SOURCE=2... " >&6; }
+      cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+#if !defined(__OPTIMIZE__) || __OPTIMIZE__ <= 0 || defined(_FORTIFY_SOURCE)
+#error skip
+#endif
+int main (void) { return 0; }
+_ACEOF
+      if ac_fn_c_try_compile "$LINENO"
+      then :
+        rm -f core conftest.err conftest.$ac_objext conftest.beam conftest.$ac_ext
+        saved_CFLAGS="$CFLAGS"
+        CFLAGS="$CFLAGS -D_FORTIFY_SOURCE=2"
+        cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+int main (void) { return 0; }
+_ACEOF
+        if ac_fn_c_try_link "$LINENO"
+        then :
+          { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf "%s\n" "yes" >&6; }
+        else case e in #(
+          e) CFLAGS="$saved_CFLAGS"
+             { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf "%s\n" "no" >&6; } ;;
+        esac
+        fi
+        rm -f core conftest.err conftest.$ac_objext conftest.beam conftest$ac_exeext conftest.$ac_ext
+      else case e in #(
+        e) rm -f core conftest.err conftest.$ac_objext conftest.beam conftest.$ac_ext
+           { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: skipped" >&5
+printf "%s\n" "skipped" >&6; } ;;
+      esac
+      fi
+      ;;
+  esac
+
+  is_static="no"
+  if test "x$static" = "xyes"; then is_static="yes"; fi
+  case " $CFLAGS $LDFLAGS " in *" -static "*) is_static="yes" ;; esac
+
+  if test "x$is_static" = "xno"; then
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for -fPIE -pie" >&5
+printf %s "checking for -fPIE -pie... " >&6; }
+    saved_CFLAGS="$CFLAGS"; saved_LDFLAGS="$LDFLAGS"
+    CFLAGS="$CFLAGS -fPIE"; LDFLAGS="$LDFLAGS -pie"
+    cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+int main (void) { return 0; }
+_ACEOF
+    if ac_fn_c_try_link "$LINENO"
+    then :
+      HARDEN_LDFLAGS="$HARDEN_LDFLAGS -pie"
+      { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf "%s\n" "yes" >&6; }
+    else case e in #(
+      e) CFLAGS="$saved_CFLAGS"; LDFLAGS="$saved_LDFLAGS"
+         { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf "%s\n" "no" >&6; } ;;
+    esac
+    fi
+    rm -f core conftest.err conftest.$ac_objext conftest.beam conftest$ac_exeext conftest.$ac_ext
+  fi
+
+  for hflag in -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack; do
+    if test "x$is_static" = "xyes" && test "x$hflag" = "x-Wl,-z,now"; then
+      continue
+    fi
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for $hflag" >&5
+printf %s "checking for $hflag... " >&6; }
+    saved_LDFLAGS="$LDFLAGS"
+    LDFLAGS="$LDFLAGS $hflag"
+    cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+int main (void) { return 0; }
+_ACEOF
+    if ac_fn_c_try_link "$LINENO"
+    then :
+      HARDEN_LDFLAGS="$HARDEN_LDFLAGS $hflag"
+      { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf "%s\n" "yes" >&6; }
+    else case e in #(
+      e) LDFLAGS="$saved_LDFLAGS"
+         { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf "%s\n" "no" >&6; } ;;
+    esac
+    fi
+    rm -f core conftest.err conftest.$ac_objext conftest.beam conftest$ac_exeext conftest.$ac_ext
+  done
 fi
 
 

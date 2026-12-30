@@ -5,11 +5,12 @@ MAKE=@MAKE@
 INSTALL=@INSTALL@
 
 CFLAGS=@CFLAGS@ @GLVERSION@ @ALTWHO@
+HARDEN_LDFLAGS=@HARDEN_LDFLAGS@
 
 all: sitewho
 
 sitewho: sitewho.c
-	$(CC) $(CFLAGS) -o sitewho sitewho.c
+	$(CC) $(CFLAGS) -o sitewho sitewho.c $(HARDEN_LDFLAGS)
 
 install: all
 	$(INSTALL) -m755 sitewho $(prefix)/bin
