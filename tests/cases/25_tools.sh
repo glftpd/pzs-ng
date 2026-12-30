@@ -1,0 +1,154 @@
+#!/bin/bash
+# Additional tool and end-to-end coverage: --config/--fullconfig, cleanup, audiosort,
+# multi-disk ZIP completion, ng-undupe/ng-deldir record manipulation, showlog valid
+# dirlog/nukelog parsing, sitewho smoke checks, and fluffer_owner xattr self-test.
+. "$TESTDIR/lib.sh"
+
+# 1. zipscript-c --config and --fullconfig
+noasan "zipscript-c --config runs clean" "$BIN/zipscript-c" --config
+ok "grep -q '#define ' '$WORK/_out'" "zipscript-c --config outputs configuration"
+noasan "zipscript-c --fullconfig runs clean" "$BIN/zipscript-c" --fullconfig
+ok "grep -q 'sfv_dirs' '$WORK/_out'" "zipscript-c --fullconfig includes defaulted options"
+
+# 2. cleanup: removes broken symlinks while keeping live symlinks and regular files
+cldir="$WORK/cleanup_test"
+rm -rf "$cldir"
+mkdir -p "$cldir/Live.Release-GRP"
+echo keep > "$cldir/regular.txt"
+ln -s "Live.Release-GRP" "$cldir/(incomplete)-Live.Release-GRP"
+ln -s "Gone.Release-GRP" "$cldir/(incomplete)-Gone.Release-GRP"
+noasan "cleanup removes dangling symlink in current dir" sh -c "cd '$cldir' && '$BIN/cleanup'"
+ok "[ ! -L '$cldir/(incomplete)-Gone.Release-GRP' ]" "cleanup removed broken symlink"
+ok "[ -L '$cldir/(incomplete)-Live.Release-GRP' ]" "cleanup preserved live symlink"
+ok "[ -f '$cldir/regular.txt' ]" "cleanup preserved regular file"
+
+# cleanup view mode (argument starting with '/') must not delete broken symlinks
+mkdir -p "$SITE/test"
+ln -sfn "Definitely.Gone-GRP" "$SITE/test/(incomplete)-Definitely.Gone-GRP"
+noasan "cleanup view mode runs clean" "$BIN/cleanup" /
+ok "[ -L '$SITE/test/(incomplete)-Definitely.Gone-GRP' ]" "cleanup view mode kept broken symlink"
+rm -f "$SITE/test/(incomplete)-Definitely.Gone-GRP"
+rm -rf "$cldir"
+
+# 3. audiosort: stock binary smoke test + enabled sort-symlink verification
+d=$(mkrel incoming/mp3 Sort_Artist-Sort_Album-2010-GRP)
+python3 - "$d/01-song.mp3" <<'PY'
+import sys
+frame = bytes([0xFF, 0xFB, (11 << 4), 0x00]) + bytes(144000 * 192 // 44100 - 4)
+tag = bytearray(128)
+tag[0:3] = b"TAG"
+for off, s in ((3, b"Track One"), (33, b"Sort Artist"), (63, b"Sort Album"), (93, b"2010")):
+    tag[off:off + len(s)] = s
+tag[127] = 17  # Rock
+open(sys.argv[1], "wb").write(frame * 20 + bytes(tag))
+PY
+noasan "audiosort runs clean on an MP3 release" "$BIN/audiosort" "$d"
+
+ASB="$WORK/$MODE-audiosort"
+rm -rf "$ASB"
+cp -a "$TREE" "$ASB"
+sed -i '/define[ \t]*audio_\(genre\|year\|artist\|group\)_sort[ \t]/d' "$ASB/zipscript/conf/zsconfig.h"
+printf '#define audio_genre_sort TRUE\n#define audio_year_sort TRUE\n#define audio_artist_sort TRUE\n#define audio_group_sort TRUE\n' >> "$ASB/zipscript/conf/zsconfig.h"
+if ( cd "$ASB/zipscript/src" && rm -f audiosort audiosort.o audiosort-bin.o && make -j"$(nproc)" audiosort ) >"$ASB/as.log" 2>&1; then
+	mkdir -p "$SITE/incoming/music.by.genre" "$SITE/incoming/music.by.year" \
+		"$SITE/incoming/music.by.artist" "$SITE/incoming/music.by.group"
+	noasan "audiosort with sorting enabled runs clean" "$ASB/zipscript/src/audiosort" "$d"
+	ok "[ -L '$SITE/incoming/music.by.genre/Rock/Sort_Artist-Sort_Album-2010-GRP' ]" "audiosort created genre symlink"
+	ok "[ -L '$SITE/incoming/music.by.year/2010/Sort_Artist-Sort_Album-2010-GRP' ]" "audiosort created year symlink"
+	ok "[ -L '$SITE/incoming/music.by.artist/S/Sort_Artist-Sort_Album-2010-GRP' ]" "audiosort created artist symlink"
+	ok "[ -L '$SITE/incoming/music.by.group/GRP/Sort_Artist-Sort_Album-2010-GRP' ]" "audiosort created group symlink"
+else
+	_no "rebuild audiosort with sorting enabled" "$(grep -m1 -E 'error|undefined' "$ASB/as.log")"
+fi
+rm -rf "$ASB"
+
+# 4. Multi-disk ZIP release completion (2/2 disks)
+if command -v zip >/dev/null && command -v unzip >/dev/null; then
+	zd=$(mkrel incoming/0day Multi.Zip-GRP)
+	zsrc=$(mktemp -d -p "$WORK")
+	printf 'Multi Zip\n[01/02]\n' > "$zsrc/file_id.diz"
+	echo disk1 > "$zsrc/d1.bin"
+	echo disk2 > "$zsrc/d2.bin"
+	( cd "$zsrc" && zip -q "$zd/disk1.zip" file_id.diz d1.bin && zip -q "$zd/disk2.zip" d2.bin )
+	: > "$LOGF"
+	noasan "multi-disk zip disk 1 accepted" upload "$zd" disk1.zip
+	ok "ls '$zd' | grep -q ' 50% Complete'" "multi-disk zip shows 50% after 1/2 disks"
+	noasan "multi-disk zip disk 2 completes release" upload "$zd" disk2.zip
+	ok "ls '$zd' | grep -qi 'COMPLETE'" "multi-disk zip created COMPLETE bar"
+	ok "grep -q 'COMPLETE' '$LOGF' && grep -q 'Multi.Zip-GRP' '$LOGF'" "multi-disk zip announced COMPLETE"
+	rm -rf "$zsrc"
+fi
+
+# 5. ng-undupe and ng-deldir functional record checks (glftpd and cuftpd builds)
+if [ -x "$BIN/ng-undupe" ]; then
+	python3 - "$WORK/ftp-data/logs/dupefile" <<'PY'
+import struct, sys
+rec = lambda name: struct.pack('<256si25s3x', name.encode(), 1700000000, b'tester')
+open(sys.argv[1], 'wb').write(rec('drop.r00') + rec('keep.r00'))
+PY
+	noasan "ng-undupe removes matching dupefile record" "$BIN/ng-undupe" drop.r00
+	ok "python3 -c \"d=open('$WORK/ftp-data/logs/dupefile','rb').read(); names=[d[i:i+256].split(b'\\0',1)[0].decode() for i in range(0,len(d),288)]; assert names==['keep.r00'], names\"" \
+		"ng-undupe kept only non-matching dupefile records"
+fi
+
+if [ -x "$BIN/ng-deldir" ]; then
+	python3 - "$WORK/ftp-data/logs/dirlog" <<'PY'
+import struct, sys
+# gl202-64 / default dirlog: uint16 status, int32 uptime, uint16 uid, gid, files, uint64 bytes, 255s dirname, 8s dummy (pack(4))
+def rec(status, name):
+    return struct.pack('<H2xiHHH2xQ255s8s1x', status, 1700000000, 100, 100, 5, 1024, name.encode(), b'')
+open(sys.argv[1], 'wb').write(rec(0, '/site/test/Drop-GRP') + rec(0, '/site/test/Keep-GRP'))
+PY
+	noasan "ng-deldir marks matching dirlog entry as deleted" "$BIN/ng-deldir" "/site/test/Drop-GRP"
+	ok "python3 -c \"import struct; d=open('$WORK/ftp-data/logs/dirlog','rb').read(); sz=struct.calcsize('<H2xiHHH2xQ255s8s1x'); s=[struct.unpack_from('<H',d,i)[0] for i in range(0,len(d),sz)]; assert s==[3,0], s\"" \
+		"ng-deldir set status=3 on target and preserved status=0 on other entry"
+fi
+
+# 6. showlog valid dirlog & nukelog output (glftpd build)
+if [ -x "$TREE/sitebot/src/showlog" ]; then
+	sl="$WORK/showlog_valid"
+	rm -rf "$sl"
+	mkdir -p "$sl/ftp-data/logs"
+	printf 'rootpath %s\ndatapath /ftp-data\n' "$sl" > "$sl/glftpd.conf"
+	python3 - "$sl/ftp-data/logs/dirlog" "$sl/ftp-data/logs/nukelog" <<'PY'
+import struct, sys
+dir_rec = struct.pack('<H2xiHHH2xQ255s8s1x', 0, 1700000000, 100, 100, 10, 2048000, b'/site/test/New.Rel-GRP', b'')
+open(sys.argv[1], 'wb').write(dir_rec)
+# nukelog (pack(4)): uint16 status, pad2, int32 nuketime, 12s nuker, 12s unnuker, 12s nukee, uint16 mult, pad2, float bytes, 60s reason, 255s dirname, 8s dummy, pad1
+nuke_rec = struct.pack('<H2xi12s12s12sH2xf60s255s8s1x', 0, 1700000000, b'op', b'', b'bad', 3, 12.5, b'bad.release', b'/site/test/Nuked.Rel-GRP', b'')
+open(sys.argv[2], 'wb').write(nuke_rec)
+PY
+	noasan "showlog -l reads valid dirlog" "$TREE/sitebot/src/showlog" -l -m 5 -r "$sl/glftpd.conf"
+	ok "grep -q 'New.Rel-GRP' '$WORK/_out'" "showlog -l printed the dirlog release"
+	noasan "showlog -n reads valid nukelog" "$TREE/sitebot/src/showlog" -n -m 5 -r "$sl/glftpd.conf"
+	ok "grep -q 'Nuked.Rel-GRP' '$WORK/_out'" "showlog -n printed the nukelog release"
+	rm -rf "$sl"
+fi
+
+# 7. sitewho smoke test (glftpd build)
+if [ -x "$TREE/sitewho/sitewho" ]; then
+	noasan "sitewho --raw runs clean without SHM" "$TREE/sitewho/sitewho" --raw
+	noasan "sitewho --nbw runs clean without SHM" "$TREE/sitewho/sitewho" --nbw
+	noasan "sitewho single-user lookup runs clean" "$TREE/sitewho/sitewho" nobody
+fi
+
+# 8. fluffer_owner() xattr self-test (fluffer mode)
+if [ "$MODE" = fluffer ]; then
+	xdir="$WORK/xattr_test"
+	mkdir -p "$xdir"
+	if python3 -c "import os; p='$xdir/.probe'; open(p,'w').close(); os.setxattr(p,'user.probe',b'1'); os.unlink(p)" 2>/dev/null; then
+		if ( cd "$BIN" && F=$(sed -n 's/^CFLAGS=//p' Makefile) && L=$(sed -n 's/^LDFLAGS=//p' Makefile) && \
+		     ${CC:-gcc} $F -Wno-error test_fluffer_owner.c zsfunctions.o ../../lib/strl/strlcpy.o \
+		     -Wl,--unresolved-symbols=ignore-all $L -o "$WORK/t_fluffer_owner" ) >"$WORK/tfo.log" 2>&1; then
+			noasan "fluffer_owner() xattr self-test passes" sh -c "cd '$xdir' && '$WORK/t_fluffer_owner'"
+			ok "grep -q 'all checks passed' '$WORK/_out'" "fluffer_owner() verified 56B, 40B, truncated, and legacy xattrs"
+		else
+			_no "build test_fluffer_owner" "$(grep -m1 -E 'error|undefined' "$WORK/tfo.log")"
+		fi
+	else
+		skip "filesystem at $WORK does not support user.* xattrs"
+	fi
+	rm -rf "$xdir"
+fi
+
+summary

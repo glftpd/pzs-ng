@@ -46,10 +46,10 @@ upload(){ run_zs "$2" "$1" "$(crc32hex "$1/$2")"; }
 # recompiled with them instead of using the tree's objects.
 ZS_SRC="zsfunctions convert race-file helpfunctions stats mp3info abs2rel crc dizreader multimedia audiosort complete"
 link_harness(){ local src=$1 out=$2; shift 2
-	( cd "$BIN" && F=$(sed -n 's/^CFLAGS=//p' Makefile)
+	( cd "$BIN" && F=$(sed -n 's/^CFLAGS=//p' Makefile) && L=$(sed -n 's/^LDFLAGS=//p' Makefile) && B=$(sed -n 's/^LIBS=//p' Makefile)
 	  if [ $# -eq 0 ]; then u=$(for s in $ZS_SRC; do printf '%s.o ' "$s"; done)
 	  else u=$(for s in $ZS_SRC; do printf '%s.c ' "$s"; done); fi
-	  ${CC:-gcc} $F "$@" -Wno-error -o "$out" "$src" $u ../../lib/strl/strlcpy.o -lz-ng ) >"$out.log" 2>&1 \
+	  ${CC:-gcc} $F "$@" -Wno-error -o "$out" "$src" $u ../../lib/strl/strlcpy.o $B $L ) >"$out.log" 2>&1 \
 	|| { _no "build harness $(basename "$src")" "$(grep -m1 -E 'error|undefined' "$out.log")"; return 1; }; }
 summary(){ echo "== $(basename "$0" .sh) [$MODE]: $pass passed, $fail failed, $skipped skipped =="
 	{ echo "$pass $fail $skipped"; printf '%s' "$failed_checks"; } > "$RESULT"; }
