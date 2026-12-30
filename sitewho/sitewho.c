@@ -315,8 +315,8 @@ strcomp(char *instr, char *searchstr)
 void 
 showusers(int n, int mode, char *ucomp, char raw)
 {
-	char		status    [20];
-	char		online    [20];
+	char		status    [64];
+	char		online    [64];
 	char           *filename = 0;
 	char		realfile  [512];
 	char		bar       [20];
@@ -500,7 +500,7 @@ showusers(int n, int mode, char *ucomp, char raw)
 			minutes++;
 			seconds -= 60;
 		}
-		sprintf(online, "%02d:%02d:%02d", hours, minutes, seconds);
+		snprintf(online, sizeof(online), "%02d:%02d:%02d", hours, minutes, seconds);
 
 		if (mode == 0 && raw != 3 ) {
 			if (!raw && (showall || (!noshow && !mask && !(maskchar == '*')))) {

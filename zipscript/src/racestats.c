@@ -50,6 +50,7 @@ main(int argc, char **argv)
 		exit(EXIT_SUCCESS);
 	}
 
+	memset(&g, 0, sizeof(g));
 	g.l.race = malloc(PATH_MAX);
 	g.l.sfv = malloc(PATH_MAX);
 
