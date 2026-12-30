@@ -35,4 +35,9 @@ else
 	ok "grep -q '{Rock} {2010}' '$LOGF'" "ID3 genre and year announced"
 	ok "grep -q '{44100} {Stereo} {CBR}' '$LOGF'" "frame header decoded (44.1kHz stereo CBR)"
 fi
+
+if link_harness "$TESTDIR/fixtures/h_mp3info.c" "$WORK/h_mp3info"; then
+	cd "$(mktemp -d -p "$WORK")"
+	noasan "mp3info.c unit regressions (sameConstant, EOF termination, VBR average, bounds)" "$WORK/h_mp3info"
+fi
 summary
