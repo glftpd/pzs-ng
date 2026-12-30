@@ -1015,6 +1015,39 @@ lock_headdata(int fd)
 	return 0;
 }
 
+#if (lock_optimize > 0)
+static unsigned long long lock_last_check_ms = 0;
+static pid_t lock_last_pid = 0;
+static char lock_last_path[PATH_MAX];
+
+static unsigned long long
+monotonic_ms(void)
+{
+#ifdef CLOCK_MONOTONIC
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+		return (unsigned long long)ts.tv_sec * 1000ULL + (unsigned long long)(ts.tv_nsec / 1000000L);
+#endif
+	{
+		struct timeval tv;
+
+		gettimeofday(&tv, NULL);
+		return (unsigned long long)tv.tv_sec * 1000ULL + (unsigned long long)(tv.tv_usec / 1000L);
+	}
+}
+
+static void
+reset_lock_throttle(void)
+{
+	lock_last_check_ms = 0;
+	lock_last_pid = 0;
+	lock_last_path[0] = '\0';
+}
+#else
+#define reset_lock_throttle() ((void)0)
+#endif
+
 
 /**
  * create_lock - set a lock and update the header file
@@ -1039,6 +1072,7 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 	unsigned int current_pid = (unsigned int)getpid();
 
 	(void)queue;
+	reset_lock_throttle();
 
 	/* this should really be moved out of the proc - we'll worry about it later */
 	safe_snprintf(raceI->headpath, PATH_MAX, "%s/%s/headdata", storage, path);
@@ -1160,6 +1194,7 @@ remove_lock(struct VARS *raceI)
 		d_log_ext("remove_lock", "lock not removed - no lock was set\n");
 		return;
 	}
+	reset_lock_throttle();
 
 	if ((fd = open(raceI->headpath, O_RDWR, 0666)) == -1) {
 		d_log_ext("remove_lock", "open(%s): %s\n", raceI->headpath, strerror(errno));
@@ -1232,6 +1267,17 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 		return 1;
 	}
 
+#if (lock_optimize > 0)
+	if (counter && !datatype && raceI->data_incrementor > 1 &&
+	    lock_last_check_ms != 0 && lock_last_pid == getpid() &&
+	    !strcmp(lock_last_path, raceI->headpath)) {
+		unsigned long long now_ms = monotonic_ms();
+
+		if (now_ms >= lock_last_check_ms && now_ms - lock_last_check_ms < 100ULL)
+			return (int)raceI->data_incrementor;
+	}
+#endif
+
 	if ((fd = open(raceI->headpath, O_RDWR, 0666)) == -1) {
 		d_log_ext("update_lock", "open(%s): %s\n", raceI->headpath, strerror(errno));
 		remove_lock(raceI);
@@ -1241,6 +1287,7 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 	if (lock_headdata(fd) == -1) {
 		d_log_ext("update_lock", "fcntl lock failed: %s\n", strerror(errno));
 		close(fd);
+		reset_lock_throttle();
 		return -1;
 	}
 
@@ -1272,6 +1319,7 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 	if (hd.data_pid != current_pid && counter) {
 		d_log_ext("update_lock", "Oops! Race condition - another process has the lock. pid: %d != %d\n", hd.data_pid, current_pid);
 		close(fd);
+		reset_lock_throttle();
 		return -1;
 	}
 
@@ -1292,18 +1340,34 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 		hd.data_type = datatype;
 	}
 
-	fstat(fd, &head_stat);
-	if ((hd.data_incrementor && !lock_optimize) || datatype || !hd.data_incrementor || (time(NULL) - head_stat.st_ctime >= lock_optimize && hd.data_incrementor > 1)) {
-		lseek(fd, 0L, SEEK_SET);
-		if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
-			d_log_ext("update_lock", "write failed: %s\n", strerror(errno));
+	{
+		int do_write = (hd.data_incrementor && !lock_optimize) || datatype || !hd.data_incrementor;
+
+		if (!do_write && hd.data_incrementor > 1 && fstat(fd, &head_stat) == 0 &&
+		    time(NULL) - head_stat.st_ctime >= lock_optimize) {
+			do_write = 1;
 		}
-		d_log_ext("update_lock", "updating lock (incrementor=%d)\n", raceI->data_incrementor);
+		if (do_write) {
+			lseek(fd, 0L, SEEK_SET);
+			if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
+				d_log_ext("update_lock", "write failed: %s\n", strerror(errno));
+			}
+			d_log_ext("update_lock", "updating lock (incrementor=%d)\n", raceI->data_incrementor);
+		}
 	}
 	close(fd);
 	if (counter) {
 		raceI->data_incrementor = hd.data_incrementor;
 		raceI->data_in_use = hd.data_in_use;
+#if (lock_optimize > 0)
+		if (hd.data_incrementor > 1) {
+			lock_last_check_ms = monotonic_ms();
+			lock_last_pid = (pid_t)current_pid;
+			strlcpy(lock_last_path, raceI->headpath, sizeof(lock_last_path));
+		} else {
+			reset_lock_throttle();
+		}
+#endif
 	}
 	return hd.data_incrementor;
 }

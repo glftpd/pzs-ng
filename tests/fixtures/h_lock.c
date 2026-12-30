@@ -197,6 +197,80 @@ static int t_mutex(const char *rel, const char *marker)
 	return check(!failed, "6 concurrent workers kept mutual exclusion in critical section");
 }
 
+static int t_throttle(const char *rel)
+{
+	pid_t pid;
+	int status = 0;
+
+	maketempdir((char *)rel);
+
+	pid = fork();
+	if (pid == 0) {
+		struct VARS va;
+		char bak[PATH_MAX + 8];
+		int i;
+		pid_t cpid;
+		int cstatus = 0;
+
+		memset(&va, 0, sizeof(va));
+		if (create_lock(&va, rel, PROGTYPE_RESCAN, 3, 0) != 0)
+			_exit(30);
+		/* First update_lock() after create_lock() must hit headdata and prime throttle. */
+		if (update_lock(&va, 1, 0) <= 1) {
+			remove_lock(&va);
+			_exit(31);
+		}
+		/* Temporarily move headdata aside: throttled calls within 100ms must not open() it. */
+		snprintf(bak, sizeof(bak), "%s.bak", va.headpath);
+		if (rename(va.headpath, bak) != 0) {
+			remove_lock(&va);
+			_exit(32);
+		}
+		for (i = 0; i < 10; i++) {
+			if (update_lock(&va, 1, 0) <= 0) {
+				rename(bak, va.headpath);
+				remove_lock(&va);
+				_exit(33);
+			}
+		}
+		if (rename(bak, va.headpath) != 0)
+			_exit(34);
+
+		/* datatype != 0 must bypass throttle and persist immediately. */
+		if (update_lock(&va, 1, 2) <= 0 || read_headdata(va.headpath) != 2) {
+			remove_lock(&va);
+			_exit(35);
+		}
+
+		/* Cooperative yield must still be observed promptly after the 100ms window. */
+		cpid = fork();
+		if (cpid == 0) {
+			struct VARS vb;
+
+			memset(&vb, 0, sizeof(vb));
+			if (create_lock(&vb, rel, PROGTYPE_ZIPSCRIPT, 3, 0) != PROGTYPE_RESCAN)
+				_exit(36);
+			update_lock(&vb, 0, 0);
+			_exit(0);
+		}
+		if (cpid < 0 || waitpid(cpid, &cstatus, 0) < 0 ||
+		    !WIFEXITED(cstatus) || WEXITSTATUS(cstatus) != 0) {
+			remove_lock(&va);
+			_exit(37);
+		}
+		usleep(150000);
+		if (update_lock(&va, 1, 0) != 0) {
+			remove_lock(&va);
+			_exit(38);
+		}
+		remove_lock(&va);
+		_exit(0);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+		return check(0, "update_lock() throttles tight loops while preserving datatype writes and yield");
+	return check(1, "update_lock() throttles tight loops while preserving datatype writes and yield");
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "";
@@ -207,6 +281,8 @@ int main(int argc, char **argv)
 		return t_contended(rel);
 	if (!strcmp(mode, "mutex"))
 		return t_mutex(rel, marker);
-	fprintf(stderr, "usage: %s contended|mutex <relpath> [marker]\n", argv[0]);
+	if (!strcmp(mode, "throttle"))
+		return t_throttle(rel);
+	fprintf(stderr, "usage: %s contended|mutex|throttle <relpath> [marker]\n", argv[0]);
 	return 2;
 }

@@ -22,5 +22,7 @@ if link_harness "$TESTDIR/fixtures/h_lock.c" "$WORK/h_lock"; then
 		"$WORK/h_lock" contended "$SITE/test/Lock.Contended-GRP"
 	noasan "release lock: 6 concurrent workers keep mutual exclusion" \
 		"$WORK/h_lock" mutex "$SITE/test/Lock.Mutex-GRP" "$WORK/crit.active"
+	noasan "release lock: update_lock() throttles tight loops without losing datatype or yield" \
+		"$WORK/h_lock" throttle "$SITE/test/Lock.Throttle-GRP"
 fi
 summary
