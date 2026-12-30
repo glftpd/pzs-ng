@@ -34,6 +34,7 @@ jobs:
             zip \
             unzip \
             tcl \
+            libsqlite3-tcl \
             python3 \
             util-linux \
             valgrind \

@@ -5,6 +5,8 @@
 # Description:
 # - Keeps track of IRC nick names and their corresponding FTP user name.
 # - Remember, this module is only effective if the channel is invite-only.
+# - A nick is forgotten once its user shares no channel with the bot, as
+#   someone else can take it from then on. The next invite adds it again.
 # - Thanks to compieter for the idea.
 #
 # Installation:
@@ -58,6 +60,9 @@ namespace eval ::ngBot::plugin::NickDb {
     variable scriptName [namespace current]::InviteEvent
     #bind evnt -|- prerehash [namespace current]::deinit
     bind nick -|- "*" [namespace current]::NickChange
+    bind sign -|- "*" [namespace current]::Quit
+    bind part -|- "*" [namespace current]::Part
+    bind kick -|- "*" [namespace current]::Kick
 
     interp alias {} IsTrue {} string is true -strict
     interp alias {} IsFalse {} string is false -strict
@@ -121,6 +126,9 @@ namespace eval ::ngBot::plugin::NickDb {
 
         #catch {unbind evnt -|- prerehash [namespace current]::deinit}
         catch {unbind nick -|- "*" [namespace current]::NickChange}
+        catch {unbind sign -|- "*" [namespace current]::Quit}
+        catch {unbind part -|- "*" [namespace current]::Part}
+        catch {unbind kick -|- "*" [namespace current]::Kick}
 
         namespace delete [namespace current]
         return
@@ -171,7 +179,31 @@ namespace eval ::ngBot::plugin::NickDb {
     # Update the ircNick column when a user changes their nickname.
     #
     proc NickChange {nick host handle channel newNick} {
-        db eval {UPDATE UserNames SET ircUser=$newNick WHERE ircUser=$nick}
+        db eval {UPDATE UserNames SET ircUser=$newNick WHERE StrCaseEq(ircUser,$nick)}
+        return
+    }
+
+    ####
+    # NickDb::Quit, NickDb::Part, NickDb::Kick
+    #
+    # Forget a nick when its user is gone.
+    #
+    proc Quit {nick host handle channel {reason ""}} {
+        db eval {DELETE FROM UserNames WHERE StrCaseEq(ircUser,$nick)}
+        return
+    }
+
+    proc Part {nick host handle channel {reason ""}} {
+        ## The user still counts as being on $channel here.
+        foreach chan [channels] {
+            if {![string equal -nocase $chan $channel] && [onchan $nick $chan]} {return}
+        }
+        Quit $nick $host $handle $channel
+        return
+    }
+
+    proc Kick {nick host handle channel target reason} {
+        Part $target "" "" $channel
         return
     }
 

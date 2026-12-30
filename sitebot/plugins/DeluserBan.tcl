@@ -32,6 +32,11 @@ namespace eval ::ngBot::plugin::DeluserBan {
     ## them banned as well, enable this option.
     variable banUser True
     ##
+    ## The ban mask, cookies: %(nick), %(ident) and %(host).
+    ## Use "*!%(ident)@%(host)" if several people on your network share a host
+    ## or vhost, or the ban hits all of them.
+    variable banMask "*!*@%(host)"
+    ##
     ## Kill the user, if the kill fails they will still be kicked.
     ## The eggdrop must be an IRCOp on the IRCd.
     variable killUser True
@@ -100,6 +105,7 @@ namespace eval ::ngBot::plugin::DeluserBan {
     proc LogEvent {event section logData} {
         variable ns
         variable np
+        variable banMask
         variable banUser
         variable message
         variable killUser
@@ -127,20 +133,20 @@ namespace eval ::ngBot::plugin::DeluserBan {
             putquick "KILL $ircUser :$reason"
         }
 
-        ## Create a ban mask for the user.
-        set userHost [getchanhost $ircUser]
-        if {[string equal "" $userHost]} {
-            set userHost "*@*"
+        ## Create a ban mask for the user; without a host there is nothing to ban.
+        set mask ""
+        if {[regexp {^([^@]*)@(.+)$} [getchanhost $ircUser] result ident host]} {
+            set mask [string map [list %(nick) $ircUser %(ident) $ident %(host) $host] $banMask]
         }
 
         ## Kick/ban the user from all channels.
         putlog "\[ngBot\] DeluserBan :: Kicking/banning IRC user \"$ircUser\" from all channels."
         foreach channel [channels] {
-            if {[botisop $channel] && [onchan $ircUser $channel]} {
-                putkick $channel $ircUser $reason
+            if {[IsTrue $banUser] && ![string equal "" $mask]} {
+                newchanban $channel $mask $botnick $reason
             }
-            if {[IsTrue $banUser]} {
-                newchanban $channel $ircUser!$userHost $botnick $reason
+            if {([botisop $channel] || [botishalfop $channel]) && [onchan $ircUser $channel]} {
+                putkick $channel $ircUser $reason
             }
         }
 

@@ -26,7 +26,7 @@ Everything happens inside one work directory. At build time the compiled-in `/si
 | `tclsh` | `60_sitebot` (skipped without it) |
 | `unshare -Urn` (util-linux, unprivileged user namespaces) | isolation, and `50_chroot` (skipped without it) |
 
-On Debian/Ubuntu: `apt install build-essential python3 zip unzip tcl util-linux`.
+On Debian/Ubuntu: `apt install build-essential python3 zip unzip tcl libsqlite3-tcl util-linux`.
 Unprivileged user namespaces must be allowed. Check with `unshare -Urn true`.
 
 Run it as a normal user, not root.
@@ -81,6 +81,7 @@ Per-group output is in `WORKDIR/logs/<group>@<mode>.log`. The builds are in
 | 40 race | 8 concurrent zipscript-c runs on one release: no crash, race state intact |
 | 50 chroot | rescan `--chroot=` refuses a directory outside the zip/sfv allow-list (needs `unshare`) |
 | 60 sitebot | ngBot `themereplace()`: quotes, brackets and `$` in announce fields can't run Tcl or expand variables; backslashes, case markers and bold/underline render correctly |
+| 65 deluserban | DeluserBan kicks and bans the right person, NickDb forgets nicks whose user left (needs the Tcl `sqlite3` package) |
 | 61 passchk | passchk against a glftpd passwd (correct/wrong password, hash unchanged), a line with too many fields, a cuftpd userfile |
 | 64 autoircflag | AutoIRCFlag gives flags only after a recent invite, whatever the host; nick changes, quits and expiry |
 | 70 valgrind | *(SLOW)* representative uploads (sfv, matching file, mp3/id3) through the **plain** build under valgrind memcheck — catches invalid reads/writes and uninitialised values ASan can miss |
