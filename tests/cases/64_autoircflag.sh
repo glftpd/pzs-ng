@@ -6,6 +6,7 @@ command -v tclsh >/dev/null || { skip "tclsh not installed"; summary; exit 0; }
 mkdir -p "$WORK/users"
 printf 'FLAGS 13\nGROUP STAFF 0\n' > "$WORK/users/boss"
 printf 'FLAGS 3\nGROUP users 0\n' > "$WORK/users/joe"
+printf 'FLAGS 136\nGROUP STAFF 0\n' > "$WORK/users/gone"
 cat > "$WORK/af.tcl" <<'EOF'
 set ::binds {}; set ::modes {}; set ::now 1000
 proc putlog args {}
@@ -21,10 +22,13 @@ rename clock _clock
 proc clock {sub args} { if {$sub eq "seconds"} { return $::now }; uplevel 1 [list _clock $sub {*}$args] }
 namespace eval ::ngBot {
 	variable location; variable postcommand
-	proc rightscheck {rights user group flags} {
-		foreach r $rights { if {[string first $r $flags] != -1} { return 1 } }
-		return 0
-	}
+	variable ns ::ngBot; variable np ::ngBot; variable privchannel
+}
+# the permission check as shipped
+set fh [open [lindex $argv 2]]; set data [string map {\r ""} [read $fh]]; close $fh
+foreach p {flagcheck rightscheck} {
+	set i [string first "\tproc $p " $data]
+	namespace eval ::ngBot [string range $data $i [expr {[string first "\n\t\x7d" $data $i] + 2}]]
 }
 set ::ngBot::location(USERS) [lindex $argv 1]
 namespace eval ::ngBot::plugin::NickDb {
@@ -50,6 +54,8 @@ incr ::now 121
 check "the invite runs out" [expr {[join_ Boss x@some.vhost] eq ""}]
 fresh; invite joe joe
 check "an invited normal user gets voice only" [expr {[join_ joe u@h] eq {{+v joe}}}]
+fresh; invite Gone gone
+check "a deleted siteop gets nothing" [expr {[join_ Gone u@h] eq ""}]
 fresh; invite Boss boss; fire nick Boss u@h * #a Boss2; fire nick Boss u@h * #b Boss2
 check "the invite follows a nick change" [expr {[lsearch -exact [join_ Boss2 u@h] "+o Boss2"] != -1}]
 check "whoever takes the old nick gets nothing" [expr {[join_ Boss evil@h] eq ""}]
@@ -65,7 +71,7 @@ ${af}::deinit
 check "deinit removes the binds and the event handler" \
 	[expr {$::binds eq "" && [info exists ::ngBot::postcommand(INVITEUSER)] && $::ngBot::postcommand(INVITEUSER) eq ""}]
 EOF
-tclsh "$WORK/af.tcl" "$TREE/sitebot/plugins/AutoIRCFlag.tcl" "$WORK/users" >"$WORK/af.o" 2>&1
+tclsh "$WORK/af.tcl" "$TREE/sitebot/plugins/AutoIRCFlag.tcl" "$WORK/users" "$TREE/sitebot/modules/glftpd.tcl" >"$WORK/af.o" 2>&1
 grep -q 'deinit removes' "$WORK/af.o" || _no "AutoIRCFlag test script ran to the end" "$(tail -c300 "$WORK/af.o")"
 while read -r line; do case "$line" in PASS*) _ok "${line#PASS }";; FAIL*) _no "${line#FAIL }";; esac; done < "$WORK/af.o"
 summary

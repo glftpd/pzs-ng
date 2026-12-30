@@ -45,9 +45,10 @@ namespace eval ::ngBot::plugin::AutoIRCFlag {
     ##  with IRCFLAG the mode used on the ircd (ie o, v, h ...)
     ## Leave the default to op siteops (flag 1) and users with flag +A
     ##  and give normal users (flag 3) voice
+    ## Keep !6 first: SITE DELUSER only adds flag 6, the others stay.
     array set perms {
-      o "1 A"
-      v "3"
+      o "!6 1 A"
+      v "!6 3"
     }
     ##
     ## Seconds after an invite in which a join gets its flags. Someone who
