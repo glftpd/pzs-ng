@@ -196,14 +196,17 @@ unsigned long
 filesize(char *filename)
 {
 	char           *file;
+	size_t		flen = strlen(glpath) + strlen(filename) + 2;
 
-	file = malloc(strlen(glpath) + strlen(filename) + 2);
-	sprintf(file, "%s/%s", glpath, filename);
+	file = malloc(flen);
+	if (!file)
+		return 1;
+	snprintf(file, flen, "%s/%s", glpath, filename);
 	if (stat(file, &filestat) != 0) {
 		if (!strcmp(filename, "")) {
 			filestat.st_size = 1;
 		} else {
-			sprintf(file, "/%s", filename);
+			snprintf(file, flen, "/%s", filename);
 			if (stat(file, &filestat) != 0) {
 				if (!strcmp(filename, "")) {
 					filestat.st_size = 1;
@@ -352,7 +355,7 @@ showusers(int n, int mode, char *ucomp, char raw)
 		maskchar = ' ';
 		mask = noshow = 0;
 
-		if (strcomp(husers, u.username) || strcomp(hgroups, get_g_name(user[x].groupid))) {
+		if (strcomp(husers, u.username) || strcomp(hgroups, get_g_name(u.groupid))) {
 			if (showall)
 				maskchar = '*';
 			else
@@ -366,20 +369,21 @@ showusers(int n, int mode, char *ucomp, char raw)
 					mask++;
 			}
 		}
-		if (strplen(u.status) > 5)
-			filename = malloc(strplen(u.status) - 5 + 1);
-		else
-			filename = malloc(1);
+		size_t fnlen = (strplen(u.status) > 5) ? (size_t)(strplen(u.status) - 5) + 1 : 1;
+		filename = malloc(fnlen);
+		if (!filename)
+			continue;
+		filename[0] = '\0';
 
 		if ((!strncasecmp(u.status, "STOR ", 5) ||
 		     !strncasecmp(u.status, "APPE ", 5)) &&
-		    user[x].bytes_xfer) {
-
-			speed = user[x].bytes_xfer / 1024. /
-				((tstop.tv_sec - user[x].tstart.tv_sec) * 1. + (tstop.tv_usec - user[x].tstart.tv_usec) / 1000000.);
+		    u.bytes_xfer) {
+			double elapsed = (tstop.tv_sec - u.tstart.tv_sec) * 1. +
+					 (tstop.tv_usec - u.tstart.tv_usec) / 1000000.;
+			speed = (elapsed > 0.0) ? (u.bytes_xfer / 1024. / elapsed) : 0.0;
 
 			if (debug) {
-				printf("DEBUG SPEED INFO: username   = %s\nDEBUG SPEED INFO: time spent = %.2f seconds\nDEBUG SPEED INFO: transfered = %.0f KB\nDEBUG SPEED INFO: speed      = %.2f KB/s\n", u.username, ((tstop.tv_sec - user[x].tstart.tv_sec) * 1. + (tstop.tv_usec - user[x].tstart.tv_usec) / 1000000.), (double)(user[x].bytes_xfer / 1024.), speed);
+				printf("DEBUG SPEED INFO: username   = %s\nDEBUG SPEED INFO: time spent = %.2f seconds\nDEBUG SPEED INFO: transfered = %.0f KB\nDEBUG SPEED INFO: speed      = %.2f KB/s\n", u.username, elapsed, (double)(u.bytes_xfer / 1024.), speed);
 				}
 			if ((!noshow && !mask && !(maskchar == '*')) || chidden) {
 				total_up_speed += speed;
@@ -388,12 +392,14 @@ showusers(int n, int mode, char *ucomp, char raw)
 			if (!mask) {
 				pct = -1;
 				m = strplen(u.status) - 5;
+				if (m < 0)
+					m = 0;
 				if (m < 15 || raw)
-					sprintf(filename, "%.*s", m, u.status + 5);
+					snprintf(filename, fnlen, "%.*s", m, u.status + 5);
 				else
-					sprintf(filename, "%.15s", u.status + m - 10);
+					snprintf(filename, fnlen, "%.15s", u.status + m - 10);
 
-				strcpy(bar, "?->");
+				snprintf(bar, sizeof(bar), "?->");
 				if (!raw)
 					if (speed > threshold) {
 						speed = (speed / 1024.0);
@@ -406,12 +412,14 @@ showusers(int n, int mode, char *ucomp, char raw)
 				else
 					snprintf(status, sizeof(status), "upld|%.0f", speed);
 
-				mb_xfered = user[x].bytes_xfer * 1.0 / 1024 / 1024;
+				mb_xfered = u.bytes_xfer * 1.0 / 1024 / 1024;
 			}
-		} else if ((!strncasecmp(u.status, "RETR ", 5) && user[x].bytes_xfer)) {
+		} else if ((!strncasecmp(u.status, "RETR ", 5) && u.bytes_xfer)) {
+			double elapsed = (tstop.tv_sec - u.tstart.tv_sec) * 1. +
+					 (tstop.tv_usec - u.tstart.tv_usec) / 1000000.;
 			mb_xfered = 0;
 
-			sprintf(realfile, "%s", u.currentdir);
+			snprintf(realfile, sizeof(realfile), "%s", u.currentdir);
 
 			/*
 			 * Dirty way to get around the fact that the buffered
@@ -423,23 +431,26 @@ showusers(int n, int mode, char *ucomp, char raw)
 			 * filesize(/site/incoming/path) - w/o filename :(
 			 */
 			my_filesize = filesize(realfile);
-			if (my_filesize < user[x].bytes_xfer) {
-				my_filesize = user[x].bytes_xfer;
+			if (my_filesize < u.bytes_xfer) {
+				my_filesize = u.bytes_xfer;
 			}
-			pct = (user[x].bytes_xfer * 1. / my_filesize) * 100;
-			i = 15 * user[x].bytes_xfer * 1. / my_filesize;
-			i = (i > 15 ? 15 : i);
+			if (my_filesize <= 0)
+				my_filesize = 1;
+			pct = (u.bytes_xfer * 1. / my_filesize) * 100;
+			i = (int)(15 * u.bytes_xfer * 1. / my_filesize);
+			if (i < 0)
+				i = 0;
+			if (i > 15)
+				i = 15;
 
 			bar[i] = 0;
 
 			for (m = 0; m < i; m++)
 				bar[m] = 'x';
-			speed = user[x].bytes_xfer / 1024. /
-				((tstop.tv_sec - user[x].tstart.tv_sec) * 1. +
-				(tstop.tv_usec - user[x].tstart.tv_usec) / 1000000.);
+			speed = (elapsed > 0.0) ? (u.bytes_xfer / 1024. / elapsed) : 0.0;
 
 			if (debug) {
-				printf("DEBUG SPEED INFO: username   = %s\nDEBUG SPEED INFO: time spent = %.2f seconds\nDEBUG SPEED INFO: transfered = %.0f KB\nDEBUG SPEED INFO: speed      = %.2f KB/s\n", u.username, ((tstop.tv_sec - user[x].tstart.tv_sec) * 1. + (tstop.tv_usec - user[x].tstart.tv_usec) / 1000000.), (double)(user[x].bytes_xfer / 1024.), speed);
+				printf("DEBUG SPEED INFO: username   = %s\nDEBUG SPEED INFO: time spent = %.2f seconds\nDEBUG SPEED INFO: transfered = %.0f KB\nDEBUG SPEED INFO: speed      = %.2f KB/s\n", u.username, elapsed, (double)(u.bytes_xfer / 1024.), speed);
 				}
 
 			if ((!noshow && !mask && !(maskchar == '*')) || chidden) {
@@ -447,11 +458,13 @@ showusers(int n, int mode, char *ucomp, char raw)
 				downloads++;
 			}
 			m = strplen(u.status) - 5;
+			if (m < 0)
+				m = 0;
 			if (!mask) {
 				if (m < 15 || raw)
-					sprintf(filename, "%.*s", m, u.status + 5);
+					snprintf(filename, fnlen, "%.*s", m, u.status + 5);
 				else
-					sprintf(filename, "%.15s", u.status + m - 10);
+					snprintf(filename, fnlen, "%.15s", u.status + m - 10);
 
 				if (!raw)
 					if (speed > threshold) {
@@ -467,17 +480,13 @@ showusers(int n, int mode, char *ucomp, char raw)
 			}
 		} else {
 			pct = *bar = *filename = hours = minutes = mb_xfered = 0;
-			seconds = tstop.tv_sec - user[x].tstart.tv_sec;
-			while (seconds >= 3600) {
-				hours++;
-				seconds -= 3600;
-			}
-			while (seconds >= 60) {
-				minutes++;
-				seconds -= 60;
-			}
+			seconds = (tstop.tv_sec > u.tstart.tv_sec) ? (unsigned)(tstop.tv_sec - u.tstart.tv_sec) : 0;
+			hours = seconds / 3600;
+			seconds %= 3600;
+			minutes = (unsigned char)(seconds / 60);
+			seconds %= 60;
 			if ((!noshow && !mask && !(maskchar == '*')) || chidden) {
-				if ((int)seconds > idle_barrier)
+				if ((int)(hours * 3600 + minutes * 60 + seconds) > idle_barrier)
 					idlers++;
 				else
 					browsers++;
@@ -491,23 +500,19 @@ showusers(int n, int mode, char *ucomp, char raw)
 		}
 
 		hours = minutes = 0;
-		seconds = tstop.tv_sec - user[x].login_time;
-		while (seconds >= 3600) {
-			hours++;
-			seconds -= 3600;
-		}
-		while (seconds >= 60) {
-			minutes++;
-			seconds -= 60;
-		}
+		seconds = (tstop.tv_sec > u.login_time) ? (unsigned)(tstop.tv_sec - u.login_time) : 0;
+		hours = seconds / 3600;
+		seconds %= 3600;
+		minutes = (unsigned char)(seconds / 60);
+		seconds %= 60;
 		snprintf(online, sizeof(online), "%02d:%02d:%02d", hours, minutes, seconds);
 
 		if (mode == 0 && raw != 3 ) {
 			if (!raw && (showall || (!noshow && !mask && !(maskchar == '*')))) {
 				if (mb_xfered)
-					printf("|%1c%-16.16s/%-10.10s | %-15s | XFER: %13.1fMB |\n", maskchar, u.username, get_g_name(user[x].groupid), status, mb_xfered);
+					printf("|%1c%-16.16s/%-10.10s | %-15s | XFER: %13.1fMB |\n", maskchar, u.username, get_g_name(u.groupid), status, mb_xfered);
 				else
-					printf("|%1c%-16.16s/%-10.10s | %-15s | %3.0f%%: %-15.15s |\n", maskchar, u.username, get_g_name(user[x].groupid), status, pct, bar);
+					printf("|%1c%-16.16s/%-10.10s | %-15s | %3.0f%%: %-15.15s |\n", maskchar, u.username, get_g_name(u.groupid), status, pct, bar);
 
 				printf("| %-27.27s | since %8.8s  | file: %-15.15s |\n", u.tagline, online, filename);
 				printf("+-----------------------------------------------------------------------+\n");
@@ -517,9 +522,9 @@ showusers(int n, int mode, char *ucomp, char raw)
 				 * / TagLine / Online / Filename / Part
 				 * up/down-loaded / Current dir / PID
 				 */
-				printf("\"USER\" \"%1c\" \"%s\" \"%s\" %s \"%s\" \"%s\" \"%s\" \"%.1f%s\" \"%s\" \"%d\"\n", maskchar, u.username, get_g_name(user[x].groupid), status, u.tagline, online, filename, (pct >= 0 ? pct : mb_xfered), (pct >= 0 ? "%" : "MB"), u.currentdir, user[x].procid);
+				printf("\"USER\" \"%1c\" \"%s\" \"%s\" %s \"%s\" \"%s\" \"%s\" \"%.1f%s\" \"%s\" \"%d\"\n", maskchar, u.username, get_g_name(u.groupid), status, u.tagline, online, filename, (pct >= 0 ? pct : mb_xfered), (pct >= 0 ? "%" : "MB"), u.currentdir, u.procid);
 			} else if (showall || (!noshow && !mask && !(maskchar == '*'))) {
-				printf("%s|%s|%s|%s|%s\n", u.username, get_g_name(user[x].groupid), u.tagline, status, filename);
+				printf("%s|%s|%s|%s|%s\n", u.username, get_g_name(u.groupid), u.tagline, status, filename);
 			}
 			if ((!noshow && !mask && !(maskchar == '*')) || chidden) {
 				onlineusers++;
@@ -532,15 +537,15 @@ showusers(int n, int mode, char *ucomp, char raw)
 #ifdef _WITH_ALTWHO
 			if (!raw && (showall || (!noshow && !mask && !(maskchar == '*')))) {
 				if (mb_xfered)
-					printf("%s : %1c%s/%s has xfered %.1fMB of %s and has been online for %8.8s.\n", status, maskchar, u.username, get_g_name(user[x].groupid), mb_xfered, filename, online);
+					printf("%s : %1c%s/%s has xfered %.1fMB of %s and has been online for %8.8s.\n", status, maskchar, u.username, get_g_name(u.groupid), mb_xfered, filename, online);
 				else if (strcmp(filename, ""))
-					printf("%s : %1c%s/%s has xfered %.0f%% of %s and has been online for %8.8s.\n", status, maskchar, u.username, get_g_name(user[x].groupid), pct, filename, online);
+					printf("%s : %1c%s/%s has xfered %.0f%% of %s and has been online for %8.8s.\n", status, maskchar, u.username, get_g_name(u.groupid), pct, filename, online);
 				else
-					printf("%s : %1c%s/%s has been online for %8.8s.\n", status, maskchar, u.username, get_g_name(user[x].groupid), online);
+					printf("%s : %1c%s/%s has been online for %8.8s.\n", status, maskchar, u.username, get_g_name(u.groupid), online);
 			} else if (raw == 1 && (showall || (!noshow && !mask && !(maskchar == '*')))) {
-				printf("\"USER\" \"%1c\" \"%s\" \"%s\" %s \"%s\" \"%s\" \"%s\" \"%.1f%s\" \"%s\" \"%d\"\n", maskchar, u.username, get_g_name(user[x].groupid), status, u.tagline, online, filename, (pct >= 0 ? pct : mb_xfered), (pct >= 0 ? "%" : "MB"), u.currentdir, user[x].procid);
+				printf("\"USER\" \"%1c\" \"%s\" \"%s\" %s \"%s\" \"%s\" \"%s\" \"%.1f%s\" \"%s\" \"%d\"\n", maskchar, u.username, get_g_name(u.groupid), status, u.tagline, online, filename, (pct >= 0 ? pct : mb_xfered), (pct >= 0 ? "%" : "MB"), u.currentdir, u.procid);
 			} else if (showall || (!noshow && !mask && !(maskchar == '*'))) {
-				printf("%s|%s|%s|%s|%s\n", u.username, get_g_name(user[x].groupid), u.tagline, status, filename);
+				printf("%s|%s|%s|%s|%s\n", u.username, get_g_name(u.groupid), u.tagline, status, filename);
 			}
 #else
 			if (!onlineusers) {
@@ -604,10 +609,14 @@ readconfig(char *arg)
 
 	if (n == 0) {
 		tmp = malloc(18);
-		sprintf(tmp, "/bin/sitewho.conf");
+		if (!tmp)
+			exit(1);
+		snprintf(tmp, 18, "/bin/sitewho.conf");
 	} else {
 		tmp = malloc(n + 14);
-		sprintf(tmp, "%.*s/sitewho.conf", n, arg);
+		if (!tmp)
+			exit(1);
+		snprintf(tmp, n + 14, "%.*s/sitewho.conf", n, arg);
 	}
 
 	if (stat(tmp, &filestat) == -1 || filestat.st_size <= 0) {
@@ -713,17 +722,20 @@ show(char *filename)
 	char		buf       [128];
 	char           *fname = 0;
 
-	fname = malloc(strlen(glpath) + strlen(filename) + 2);
-	sprintf(fname, "%s/%s", glpath, filename);
+	size_t flen = strlen(glpath) + strlen(filename) + 2;
+	fname = malloc(flen);
+	if (!fname)
+		return;
+	snprintf(fname, flen, "%s/%s", glpath, filename);
 	if (!check_path(fname))
-		sprintf(fname, "/%s", filename);
+		snprintf(fname, flen, "/%s", filename);
 
 	if ((fd = open(fname, O_RDONLY)) != -1) {
 		while ((n = read(fd, buf, sizeof(buf))) > 0)
 			printf("%.*s", n, buf);
 		close(fd);
 	} else {
-		sprintf(fname, "/%s", filename);
+		snprintf(fname, flen, "/%s", filename);
 		if ((fd = open(fname, O_RDONLY)) != -1) {
 			while ((n = read(fd, buf, sizeof(buf))) > 0)
 				printf("%.*s", n, buf);
@@ -785,25 +797,69 @@ buffer_groups(char *groupfile, int setfree)
 		return 0;
         }
 
-	f_name = malloc(strlen(glpath) + strlen(groupfile) + 2);
-	sprintf(f_name, "%s/%s", glpath, groupfile);
+	size_t fnlen = strlen(glpath) + strlen(groupfile) + 2;
+	ssize_t nread;
+
+	f_name = malloc(fnlen);
+	if (!f_name)
+		return 0;
+	snprintf(f_name, fnlen, "%s/%s", glpath, groupfile);
 	if (!check_path(f_name))
-		sprintf(f_name, "/%s", groupfile);
-	f = open(f_name, O_NONBLOCK);
-	fstat(f, &filestat);
+		snprintf(f_name, fnlen, "/%s", groupfile);
+	f = open(f_name, O_RDONLY | O_NONBLOCK);
+	if (f == -1 || fstat(f, &filestat) != 0 || !S_ISREG(filestat.st_mode) || filestat.st_size <= 0) {
+		if (f != -1)
+			close(f);
+		free(f_name);
+		return 0;
+	}
 	f_size = filestat.st_size;
 	f_buf = malloc(f_size);
-	if (read(f, f_buf, f_size) == -1) {
-		printf("Failed to read() %s: %s\n", f_name, strerror(errno));
+	if (!f_buf) {
+		close(f);
+		free(f_name);
+		return 0;
 	}
+	long total = 0;
+	while (total < f_size) {
+		nread = read(f, f_buf + total, f_size - total);
+		if (nread < 0) {
+			if (errno == EINTR)
+				continue;
+			printf("Failed to read() %s: %s\n", f_name, strerror(errno));
+			break;
+		}
+		if (nread == 0)
+			break;
+		total += nread;
+	}
+	if (total <= 0) {
+		close(f);
+		free(f_buf);
+		free(f_name);
+		return 0;
+	}
+	f_size = total;
 
 	for (n = 0; n < f_size; n++)
 		if (f_buf[n] == '\n')
 			GROUPS++;
+	if (GROUPS <= 0) {
+		close(f);
+		free(f_buf);
+		free(f_name);
+		return 0;
+	}
 	group = malloc(GROUPS * sizeof(struct GROUP *));
+	if (!group) {
+		close(f);
+		free(f_buf);
+		free(f_name);
+		return 0;
+	}
 
 	for (n = 0; n < f_size; n++) {
-		if (f_buf[n] == '\n' || n == f_size) {
+		if (f_buf[n] == '\n') {
 			f_buf[n] = 0;
 			m = l_start;
 			while (f_buf[m] != ':' && m < n)
@@ -818,13 +874,20 @@ buffer_groups(char *groupfile, int setfree)
 				f_buf[m] = 0;
 				while (f_buf[m] != ':' && m > l_start)
 					m--;
-				if (m != n) {
+				if (m != n && groups < GROUPS) {
 					g_id = atoi(f_buf + m + 1);
 					group[groups] = malloc(sizeof(struct GROUP));
-					group[groups]->name = malloc(g_n_size + 1);
-					strcpy(group[groups]->name, g_name);
-					group[groups]->id = g_id;
-					groups++;
+					if (group[groups]) {
+						group[groups]->name = malloc(g_n_size + 1);
+						if (group[groups]->name) {
+							memcpy(group[groups]->name, g_name, g_n_size);
+							group[groups]->name[g_n_size] = '\0';
+							group[groups]->id = g_id;
+							groups++;
+						} else {
+							free(group[groups]);
+						}
+					}
 				}
 			}
 			l_start = n + 1;

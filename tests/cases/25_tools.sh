@@ -130,6 +130,11 @@ if [ -x "$TREE/sitewho/sitewho" ]; then
 	noasan "sitewho --raw runs clean without SHM" "$TREE/sitewho/sitewho" --raw
 	noasan "sitewho --nbw runs clean without SHM" "$TREE/sitewho/sitewho" --nbw
 	noasan "sitewho single-user lookup runs clean" "$TREE/sitewho/sitewho" nobody
+	swdir="$WORK/sw_nogrp"; rm -rf "$swdir"; mkdir -p "$swdir"
+	cp "$TREE/sitewho/sitewho" "$swdir/sitewho"
+	printf 'glrootpath = %s\ngrp_path = /nonexistent/group\nipc_key = 0x0000DEAD\n' "$swdir" > "$swdir/sitewho.conf"
+	noasan "sitewho with missing grp_path does not read uninitialized memory" "$swdir/sitewho" --raw
+	rm -rf "$swdir"
 fi
 
 # 8. fluffer_owner() xattr self-test (fluffer mode)

@@ -266,13 +266,27 @@ get_passwd(FILE * fp, int ftpd)
 	return buf;
 }
 
+static int
+consttime_streq(const char *a, const char *b)
+{
+	size_t la = strlen(a), lb = strlen(b), i;
+	volatile unsigned char diff = 0;
+
+	if (la != lb)
+		return 0;
+	for (i = 0; i < la; i++)
+		diff |= (unsigned char)(a[i] ^ b[i]);
+	return diff == 0;
+}
+
 int
 main(int argc, char *argv[])
 {
 	FILE           *fp;
 	struct passwd  *buf;
 
-	int            ftpd, filelen, z = 0;
+	int            ftpd, z = 0;
+	size_t         filelen;
 	char           *crypted;
 	char           salt      [3];
 	char           *filename;
@@ -291,11 +305,21 @@ main(int argc, char *argv[])
 			return 1;
 		}
 	} else if (argc == 5 && ftpd == FTPD_CUFTPD) {
-		filelen = strlen(argv[2])+strlen(argv[4])+2;
+		if (!argv[2][0] || !strcmp(argv[2], ".") || !strcmp(argv[2], "..") ||
+		    strchr(argv[2], '/') != NULL) {
+			printf("Ooops, invalid username.\n");
+			return 1;
+		}
+		filelen = strlen(argv[2]) + strlen(argv[4]) + 2;
 		filename = malloc(filelen);
-		sprintf(filename, "%s/%s", argv[4], argv[2]);
-		filename[filelen-1] = '\0';
-		if ((fp = fopen(filename, "r")) == NULL) {
+		if (!filename) {
+			printf("Ooops, out of memory.\n");
+			return 1;
+		}
+		snprintf(filename, filelen, "%s/%s", argv[4], argv[2]);
+		fp = fopen(filename, "r");
+		free(filename);
+		if (fp == NULL) {
 			printf("Ooops, couldn\'t open the user file.\n");
 			printf("Looks like you didnt specify a correct user or path.\n");
 			return 1;
@@ -325,6 +349,7 @@ main(int argc, char *argv[])
 				printf
 					("Ooops, couldn't allocate %d bytes of memory for hash.\n",
 					 (SHA_DIGEST_LENGTH * 2 + 1));
+				fclose(fp);
 				return 1;
 			}
 			pw_encrypt((unsigned char *)argv[z+2], crypted);
@@ -333,7 +358,8 @@ main(int argc, char *argv[])
 			if (!crypted) {
 				printf
 					("Ooops, couldn't allocate %d bytes of memory for hash.\n",
-					 (SHA_DIGEST_LENGTH * 2 + 1));
+					 51);
+				fclose(fp);
 				return 1;
 			}
 			pw_encrypt_new((unsigned char *)argv[z+2], (unsigned char *)buf->pw_passwd,
@@ -341,18 +367,19 @@ main(int argc, char *argv[])
 		} else {
 			printf
 				("Ooops, password is of invalid length! (not gl1 nor gl2).\n");
+			fclose(fp);
 			return 1;
 		}
 
 		/* printf("%s %s\n",buf->pw_passwd, crypted); */
 
-		if (strcmp(buf->pw_passwd, crypted) == 0) {
+		if (consttime_streq(buf->pw_passwd, crypted)) {
 			printf("MATCH\n");
-			return 0;
 		} else {
 			printf("NOMATCH\n");
-			return 0;
 		}
+		fclose(fp);
+		return 0;
 	}
 	printf("No such user in passwd file!\n");
 	return 0;

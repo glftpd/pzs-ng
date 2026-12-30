@@ -20,4 +20,8 @@ mkdir -p users
 printf 'username=bob\npassword=%s\n' "$hash" > users/bob
 noasan "cuftpd userfile: lookup" "$PC" -c bob secret users
 ok "grep -qx MATCH '$WORK/_out'" "cuftpd userfile: correct password matches"
+
+printf 'username=../outside\npassword=%s\n' "$hash" > outside
+noasan "cuftpd userfile: path traversal username rejected" "$PC" -c "../outside" secret users
+ok "! grep -qx MATCH '$WORK/_out'" "cuftpd userfile: traversal username did not match outside file"
 summary

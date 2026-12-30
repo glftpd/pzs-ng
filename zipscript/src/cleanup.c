@@ -129,42 +129,48 @@ char           *
 replace_cookies(char *s)
 {
 	static char	new_string[PATH_MAX], *pos;
+	char           *end = new_string + sizeof(new_string) - 1;
 
 	pos = new_string;
 
 	while (*s == '.' || *s == '/')
 		s++;
 
-	for (; *s; s++)
+	for (; *s && pos < end; s++)
 		switch (*s) {
 		case '%':
 			s++;
 			switch (*s) {
 			case '1':
-				pos += sprintf(pos, ".*");
-				break;
 			case '0':
-				pos += sprintf(pos, ".*");
+				if (end - pos < 2)
+					goto done;
+				*pos++ = '.';
+				*pos++ = '*';
 				break;
 			case '%':
 				*pos++ = '%';
 				break;
 			case '\0':
-				return new_string;
+				goto done;
 			}
 			break;
 		case '(':
 		case ')':
 		case '[':
 		case ']':
-			pos += sprintf(pos, "\\%c", *s);
+			if (end - pos < 2)
+				goto done;
+			*pos++ = '\\';
+			*pos++ = *s;
 			break;
 		case '\0':
-			return new_string;
+			goto done;
 		default:
 			*pos++ = *s;
 		}
-	*pos = 0;
+done:
+	*pos = '\0';
 
 	return new_string;
 }
@@ -178,9 +184,11 @@ regcomp_error(int regcomp_return, regex_t *preg, char *expression)
         {
             size = regerror(regcomp_return, preg, NULL, 0);
             regex_error = malloc(size);
-            regerror(regcomp_return, preg, regex_error, size);
-	    fprintf(stderr, "regcomp(.., %s, ..): %s\n", expression, regex_error);
-            free(regex_error);
+            if (regex_error) {
+                regerror(regcomp_return, preg, regex_error, size);
+                fprintf(stderr, "regcomp(.., %s, ..): %s\n", expression, regex_error);
+                free(regex_error);
+            }
             return 1;
         }
 
