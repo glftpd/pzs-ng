@@ -399,7 +399,7 @@ namespace eval ::ngBot::plugin::TVMaze {
 		regexp {\"id\":(\d+)} $data -> info(show_id)
 		regexp {\"name\":\"(.*?)\"} $data -> info(show_name)
 		regexp {\"url\":\"(.*?)\"} $data -> info(show_url)
-		set info(show_url) [regsub "http" $info(show_url) "https"]
+		set info(show_url) [regsub {^http:} $info(show_url) "https:"]
 		regexp {\"status\":\"(.*?)\"} $data -> info(show_status)
 		regexp {\"country\":.*?\"code\":\"(.*?)\"} $data -> info(show_country)
 		regexp {\"premiered\":\"(.*?)\"} $data -> info(show_premiered)
@@ -476,7 +476,7 @@ namespace eval ::ngBot::plugin::TVMaze {
 		# merge episode Ep/Season
 		regexp {\"nextepisode\":.*?\"season\":(\d+),} $show_embedded -> show_next_episode_season
 		regexp {\"nextepisode\":.*?\"number\":(\d+),} $show_embedded -> show_next_episode_number
-		if {[info exists show_next_episode_season] && [info exists show_latest_episode_number]} {
+		if {[info exists show_next_episode_season] && [info exists show_next_episode_number]} {
 			set show_next_episode_season [format S%02d $show_next_episode_season]
 			set show_next_episode_number [format E%02d $show_next_episode_number]
 			set info(show_next_episode) "${show_next_episode_season}${show_next_episode_number}"
@@ -499,7 +499,7 @@ namespace eval ::ngBot::plugin::TVMaze {
 
 			regexp {\"name\":\"(.*?)\"} $data -> info(episode_title)
 			regexp {\"url\":\"(.*?)\"} $data -> info(episode_url)
-			set info(episode_url) [regsub "http" $info(episode_url) "https"]
+			set info(episode_url) [regsub {^http:} $info(episode_url) "https:"]
 			regexp {\"airdate\":\"(.*?)\"} $data -> info(episode_original_airdate)
 
 			regexp {\"season\":(\d+)} $data -> info(episode_season)
@@ -544,14 +544,18 @@ namespace eval ::ngBot::plugin::TVMaze {
 			::http::register https 443 [list ::tls::socket -autoservername true]
 			set token [::http::geturl "$uri" -timeout $tvmaze(timeout)]
 
+			## The token holds the whole reply and stays in memory until cleaned up.
 			if {![string equal -nocase [::http::status $token] "ok"]} {
-				return "Connection [::http::status $token]"
+				set data "Connection [::http::status $token]"
+				::http::cleanup $token
+				return $data
 			}
 
 			## Its pointless checking the http status, its always 200. Errors are
 			## redirected on the server to an 'Unknown Page' error page.
 
 			set data [::http::data $token]
+			::http::cleanup $token
 		}
 
 		return $data
