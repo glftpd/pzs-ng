@@ -2,6 +2,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include <errno.h>
+#ifndef _MSC_VER
+#include <fcntl.h>
+#endif
 #include "crc.h"
 #include "zsfunctions.h"
 #include "../conf/zsconfig.h"
@@ -32,20 +35,41 @@
 
 #include <zlib-ng.h>
 uint32_t calc_crc32(char *f) {
-  FILE		*in;
-  uint32_t crc = 0;
-  size_t   i;
-  unsigned char	buffer[65536];
+  FILE          *in;
+  uint32_t       crc = 0;
+  size_t         i;
+  unsigned char  stackbuf[65536];
+  unsigned char *buffer;
+  size_t         bufsz;
+  int            heap = 0;
 
-	if (!(in = fopen(f, "rb"))) {
+  if (!(in = fopen(f, "rb"))) {
     d_log_ext("calc_crc32", "Error opening %s: %s\n", f, strerror(errno));
     return 0;
-	}
+  }
+#ifdef POSIX_FADV_SEQUENTIAL
+  (void)posix_fadvise(fileno(in), 0, 0, POSIX_FADV_SEQUENTIAL);
+#endif
+
+  bufsz = 262144;
+  buffer = malloc(bufsz);
+  if (buffer) {
+    heap = 1;
+  } else {
+    buffer = stackbuf;
+    bufsz = sizeof(stackbuf);
+  }
 
   d_log_ext("calc_crc32", "calculating crc32 of %s using zlib-ng!\n", f);
-  while ((i = fread(buffer, 1, sizeof(buffer), in)) > 0) { 
+  while ((i = fread(buffer, 1, bufsz, in)) > 0) {
     crc = zng_crc32(crc, buffer, (uInt)i);
   }
+  if (ferror(in)) {
+    d_log_ext("calc_crc32", "Error reading %s: %s\n", f, strerror(errno));
+    crc = 0;
+  }
+  if (heap)
+    free(buffer);
   fclose(in);
   return crc;
 }
@@ -366,22 +390,38 @@ const uint32_t crc32_table[8][256] = {
 uint32_t calc_crc32(char *f) {
 	FILE		*in;
 #if (crc_algo == CRC_STANDARD)
-	uint8_t 	buf[32768];
+	uint8_t 	stackbuf[32768];
+	uint8_t		*buf;
 #else
 	uint8_t		*cur;
-	uint32_t 	buf[32768];
+	uint32_t 	stackbuf[16384];
+	uint32_t	*buf;
 #endif
+	size_t		bufsz;
+	int		heap = 0;
 	uint32_t	crc = 0;
 	size_t		i;
 	int		k;
 
-	if (!(in = fopen(f, "r"))) {
+	if (!(in = fopen(f, "rb"))) {
 		d_log_ext("calc_crc32", "Error opening %s: %s\n", f, strerror(errno));
 		return 0;
 	}
-  d_log_ext("calc_crc32", "calculating crc32 of %s using legacy pzs-ng code\n", f);
+#ifdef POSIX_FADV_SEQUENTIAL
+	(void)posix_fadvise(fileno(in), 0, 0, POSIX_FADV_SEQUENTIAL);
+#endif
+	bufsz = 262144;
+	buf = malloc(bufsz);
+	if (buf) {
+		heap = 1;
+	} else {
+		buf = stackbuf;
+		bufsz = sizeof(stackbuf);
+	}
 
-	while ((i = fread(buf, 1, sizeof(buf), in)) > 0) {
+	d_log_ext("calc_crc32", "calculating crc32 of %s using legacy pzs-ng code\n", f);
+
+	while ((i = fread(buf, 1, bufsz, in)) > 0) {
 		crc = ~crc;
 		k = 0;
 
@@ -459,6 +499,12 @@ uint32_t calc_crc32(char *f) {
 		crc = ~crc;
 	}
 
+	if (ferror(in)) {
+		d_log_ext("calc_crc32", "Error reading %s: %s\n", f, strerror(errno));
+		crc = 0;
+	}
+	if (heap)
+		free(buf);
 	fclose(in);
 	d_log("calc_crc32: crc for %s calculated to %X\n", f, crc);
 	return crc;

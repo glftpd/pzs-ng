@@ -4303,19 +4303,7 @@ then :
 fi
 
 
-{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for pclmulqdq support" >&5
-printf %s "checking for pclmulqdq support... " >&6; }
-if $GREP -q "pclmulqdq" /proc/cpuinfo; then
-  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes!" >&5
-printf "%s\n" "yes!" >&6; }
-  HAVE_PCLMULQDQQ=true
-else
-  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
-printf "%s\n" "no" >&6; }
-fi
-
-if [ "$HAVE_PCLMULQDQQ" == true ]; then
-  if [ -n "${with_zlib_ng_path}" ] && [ -n "${with_zlib_ng_include}" ]; then
+if test -n "${with_zlib_ng_path}" && test -n "${with_zlib_ng_include}"; then
     CFLAGS="$CFLAGS -I${with_zlib_ng_include}"
     LDFLAGS="$LDFLAGS -L${with_zlib_ng_path}"
 
@@ -4428,12 +4416,11 @@ fi
 
   fi
 
-  if [ -n "$LZLIB_NG" ]; then
-    LIBS="$LZLIB_NG"
+if test -n "$LZLIB_NG"; then
+  LIBS="$LZLIB_NG"
 
 printf "%s\n" "#define USING_ZLIB_NG 1" >>confdefs.h
 
-  fi
 fi
 
 

@@ -53,34 +53,24 @@ LZLIB_NG=""
 AC_ARG_WITH([zlib_ng_path], [Path to zlib-ng library directory])
 AC_ARG_WITH([zlib_ng_include], [Path to zlib-ng include directory])
 
-AC_MSG_CHECKING([for pclmulqdq support])
-if $GREP -q "pclmulqdq" /proc/cpuinfo; then
-  AC_MSG_RESULT([yes!])
-  HAVE_PCLMULQDQQ=true
+if test -n "${with_zlib_ng_path}" && test -n "${with_zlib_ng_include}"; then
+  CFLAGS="$CFLAGS -I${with_zlib_ng_include}"
+  LDFLAGS="$LDFLAGS -L${with_zlib_ng_path}"
+
+  AC_MSG_NOTICE([using custom paths for zlib-ng support: "${with_zlib_ng_path}" ])
+
+  AC_CHECK_LIB(z-ng, zng_crc32,
+  [LZLIB_NG="-lz-ng"],
+  AC_MSG_ERROR([zlib library not found - please install]))
 else
-  AC_MSG_RESULT([no])
+  AC_CHECK_LIB(z-ng, zng_crc32,
+  [LZLIB_NG="-lz-ng"],
+  [AC_MSG_NOTICE([zlib-ng support not enabled, for custom paths use with --with-zlib_ng_path=/custom/path --with-zlib_ng_include=/custom/path])])
 fi
 
-if [[ "$HAVE_PCLMULQDQQ" == true ]]; then
-  if [[ -n "${with_zlib_ng_path}" ]] && [[ -n "${with_zlib_ng_include}" ]]; then
-    CFLAGS="$CFLAGS -I${with_zlib_ng_include}"
-    LDFLAGS="$LDFLAGS -L${with_zlib_ng_path}"
-
-    AC_MSG_NOTICE([using custom paths for zlib-ng support: "${with_zlib_ng_path}" ])
-
-    AC_CHECK_LIB(z-ng, zng_crc32, 
-    [LZLIB_NG="-lz-ng"],
-    AC_MSG_ERROR([zlib library not found - please install]))
-  else
-    AC_CHECK_LIB(z-ng, zng_crc32, 
-    [LZLIB_NG="-lz-ng"],
-    [AC_MSG_NOTICE([zlib-ng support not enabled, for custom paths use with --with-zlib_ng_path=/custom/path --with-zlib_ng_include=/custom/path])])
-  fi
-
-  if [[ -n "$LZLIB_NG" ]]; then
-    LIBS="$LZLIB_NG"
-    AC_DEFINE([USING_ZLIB_NG], [1], [Define if zlib-ng is available])
-  fi
+if test -n "$LZLIB_NG"; then
+  LIBS="$LZLIB_NG"
+  AC_DEFINE([USING_ZLIB_NG], [1], [Define if zlib-ng is available])
 fi
 
 
