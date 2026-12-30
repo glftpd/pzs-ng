@@ -106,8 +106,8 @@ jobs:
             chmod +x "$dir/gl/bin/glftpd"
             ( cd "$REPO" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - ) | tar xf - -C "$dir"
             (
-              cd "$dir"
-              ./configure --with-install-path="$dir/gl" "$@" > c.log 2>&1
+              cd "$dir" &&
+              ./configure --with-install-path="$dir/gl" "$@" > c.log 2>&1 &&
               make -j"$(nproc)" > b.log 2>&1
             ) || {
               echo "FAILED variant: $name"
@@ -142,10 +142,10 @@ jobs:
           : > "$dir/gl/ftp-data/logs/glftpd.log"
           ( cd "$REPO" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - ) | tar xf - -C "$dir"
           (
-            cd "$dir"
-            ./configure --with-install-path="$dir/gl" --disable-fluffer --enable-gl202-64 --disable-flac > c.log 2>&1
-            make -j"$(nproc)" > b.log 2>&1
-            make utils >> b.log 2>&1
+            cd "$dir" &&
+            ./configure --with-install-path="$dir/gl" --disable-fluffer --enable-gl202-64 --disable-flac > c.log 2>&1 &&
+            make -j"$(nproc)" > b.log 2>&1 &&
+            make utils >> b.log 2>&1 &&
             make install >> b.log 2>&1
           ) || {
             echo "FAILED variant: glftpd install + utils"
@@ -168,10 +168,10 @@ jobs:
           : > "$dir/gl/etc/fluffer.conf"
           ( cd "$REPO" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - ) | tar xf - -C "$dir"
           (
-            cd "$dir"
-            ./configure --with-glpath="$dir/gl" --disable-flac > c.log 2>&1
-            grep -q "building for fluffer" c.log
-            make -j"$(nproc)" > b.log 2>&1
+            cd "$dir" &&
+            ./configure --with-glpath="$dir/gl" --disable-flac > c.log 2>&1 &&
+            grep -q "building for fluffer" c.log &&
+            make -j"$(nproc)" > b.log 2>&1 &&
             make install >> b.log 2>&1
           ) || {
             echo "FAILED variant: fluffer autodetect + install"
