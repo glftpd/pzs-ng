@@ -90,6 +90,14 @@ imdb_write_log() {
   fi
 }
 
+# Escape text for the replacement part of a sed s command.
+# Names and IMDb text are outside data: an unescaped delimiter ends the command,
+# and GNU sed would run what follows (its "e" flag).
+# Usage: sed "s^KEY^$(imdb_sed_escape "$text" "^")^g"
+imdb_sed_escape() {
+  printf '%s' "$1" | tr '\n' ' ' | sed "s|[\\\\&$2]|\\\\&|g"
+}
+
 # Add an entry to the IMDB lookup queue
 # Usage: imdb_queue_lookup "$url" "$dest" "$logfile" ["R"]
 # An optional 4th field marks a rescan entry (FIXDIRTIME scope).

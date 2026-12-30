@@ -232,6 +232,8 @@ fi
 proc_cleanup() {
  for LINK in `ls -AF "$1" | tr ' ' '%'`; do
   LINK="`echo "$LINK" | sed "s/@$//" | tr '%' ' '`"
+  # Only links: a regular file has no target and would look dead.
+  [ -L "$1/$LINK" ] || continue
   LINK_DST="$(readlink "$1/$LINK")"
   # Targets are relative now; resolve from the sorted dir (host path).
   ( cd "$1" && [ ! -e "$LINK_DST" ] ) &&

@@ -502,7 +502,7 @@ else
   echo "`date +%s`""%""$IMDBRELPATH""%""$MULTIPLIER""%""$NUKE_REASON" >> "$NUKE_LOGFILE"
  fi
  if [ ! -z "$NUKE_WARN_FILE" ]; then
-  NUKE_WARN_MSG="`echo "$NUKE_WARN_MSG" | sed "s%RELNAME%$IMDBDIRNAME%g" | sed "s%REASON%$NUKE_REASON%g" | sed "s%MOVIENAME%$IMDBNAME%g" | sed "s%BOLD%$BOLD%g"`" 
+  NUKE_WARN_MSG="$(echo "$NUKE_WARN_MSG" | sed "s%RELNAME%$(imdb_sed_escape "$IMDBDIRNAME" "%")%g" | sed "s%REASON%$(imdb_sed_escape "$NUKE_REASON" "%")%g" | sed "s%MOVIENAME%$(imdb_sed_escape "$IMDBNAME" "%")%g" | sed "s%BOLD%$BOLD%g")"
   echo "$DATE $NUKE_WARN_TRIGGER \"$IMDBRELPATH\" \"$NUKE_WARN_MSG\"" >> $NUKE_WARN_FILE
  fi
 fi

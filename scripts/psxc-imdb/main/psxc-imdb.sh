@@ -678,7 +678,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
       fi
     fi
    if [ ! -z "$IMDBHEAD" ]; then
-    BOTHEAD=$(echo "$BOTHEAD" | sed "s/RELEASENAME/$BOLD$IMDBDIR$BOLD/")
+    BOTHEAD=$(echo "$BOTHEAD" | sed "s/RELEASENAME/$BOLD$(imdb_sed_escape "$IMDBDIR" "/")$BOLD/")
    fi
    if [ ! -z $DEBUG ]; then
     DEBUGCOUNT=5
@@ -769,8 +769,12 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
        MYOWNSTRING="$(echo "$OWNPAIR" | cut -d '|' -f 1)"
        MYOWNVAR="$(echo "$OWNPAIR" | cut -d '|' -f 2)"
        if [ ! -z "${!MYOWNVAR}" ]; then
-        MYTEMPVAR="$(echo "${!MYOWNVAR}" | tr '\&' '\`')"
-        MYOWNFORMAT1="$(echo "${MYOWNFORMAT1}" | sed "s^$MYOWNSTRING^$MYTEMPVAR^g;s/\n/$NEWLINE/g" | tr '\`' '\&')"
+        # NEWLINE and BOLD come from the config, already written for sed
+        case "$MYOWNVAR" in
+         NEWLINE|BOLD) MYTEMPVAR="${!MYOWNVAR}" ;;
+         *) MYTEMPVAR="$(imdb_sed_escape "${!MYOWNVAR}" "^")" ;;
+        esac
+        MYOWNFORMAT1="$(echo "${MYOWNFORMAT1}" | sed "s^$MYOWNSTRING^$MYTEMPVAR^g;s/\n/$NEWLINE/g")"
        elif [ "$MYOWNSTRING" = "%bold" ] || [ "$MYOWNSTRING" = "%newline" ]; then
         MYOWNFORMAT1="$(echo "${MYOWNFORMAT1}" | sed "s^$MYOWNSTRING^^g")"
        else
@@ -901,7 +905,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
     INFOFILENAMEOLD="$(echo "$INFOFILENAME" | tr -c "$INFOVALID" "$INFOCHARTO" | sed "s%VOTES%*%g" | sed "s%SCORE%*%g" | sed "s%GENRE%*%g" | sed "s%RUNTIME%*%g" | sed "s%YEAR%*%g" | sed "s%ISLIMITED%*%g" | sed "s%SCREENS%*%g")"
     INFOFILENAMEOLDA="$(echo "$INFOFILENAMEOLD" | sed "s%*%.*%g")"
     INFOFILENAMEOLDB="$(echo "$INFOFILENAMEOLDA" | tr '\]\[' '.')"
-    INFOFILENAMEPRINT="$(echo "$INFOFILENAME" | sed "s%VOTES%$VOTESFILE%g" | sed "s%SCORE%$SCOREFILE%g" | sed "s%GENRE%$GENREFILE%g" | sed "s%RUNTIME%$RUNTIMEFILE%g" | sed "s%YEAR%$TITLEYEAR%g" | sed "s%ISLIMITED%$LIMITEDFILE%g" | sed "s%SCREENS%$NUMSCREENS%g")"
+    INFOFILENAMEPRINT="$(echo "$INFOFILENAME" | sed "s%VOTES%$VOTESFILE%g" | sed "s%SCORE%$SCOREFILE%g" | sed "s%GENRE%$(imdb_sed_escape "$GENREFILE" "%")%g" | sed "s%RUNTIME%$(imdb_sed_escape "$RUNTIMEFILE" "%")%g" | sed "s%YEAR%$TITLEYEAR%g" | sed "s%ISLIMITED%$LIMITEDFILE%g" | sed "s%SCREENS%$NUMSCREENS%g")"
     INFOFILENAMEPRINT="$(echo "$INFOFILENAMEPRINT" | tr -c "$INFOVALID" "$INFOCHARTO")"
     # Preserve the existing info entry's mtime across the rename (rescan
     # only): snapshot it before the old entry is removed and apply it to the
