@@ -198,6 +198,7 @@ static int t_dirlist(void)
 {
 	char *list = malloc(64);
 	char name[40];
+	size_t n;
 
 	mkdir("gd", 0755);
 	memset(name, 'a', 31); name[31] = '\0';
@@ -206,7 +207,22 @@ static int t_dirlist(void)
 	snprintf(list, 64, "gd/%s", name); mkdir(list, 0755);
 	memset(list, 0, 64);
 	create_dirlist("gd/", list, 64);
-	return check(strlen(list) < 64, "affil list terminated inside its buffer");
+	n = strlen(list);
+	free(list);
+	return check(n < 64, "affil list terminated inside its buffer");
+}
+
+/* findfileextsub(): the returned name must outlive the closed DIR */
+static int t_extsub(void)
+{
+	char *name, types[] = "avi", subs[] = "sample";
+	FILE *f;
+
+	mkdir("sample", 0755);
+	if ((f = fopen("sample/clip.avi", "w")))
+		fclose(f);
+	name = findfileextsub(".", types, subs);
+	return check(name && !strcmp(name, "clip.avi"), "sample name readable after the scan");
 }
 
 /* avinfo(): a short read of the avih header.  The old code seeked back and parsed on
@@ -604,6 +620,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "matchpath")) return t_matchpath();
 	if (!strcmp(t, "writetop")) return t_writetop();
 	if (!strcmp(t, "dirlist")) return t_dirlist();
+	if (!strcmp(t, "extsub")) return t_extsub();
 	if (!strcmp(t, "avi")) return t_avi();
 	if (!strcmp(t, "avihard")) return t_avihard();
 	if (!strcmp(t, "mp3hard")) return t_mp3hard();

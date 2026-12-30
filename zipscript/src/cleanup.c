@@ -292,7 +292,7 @@ incomplete_cleanup(char *path, char *startpath, int setfree)
 								regfree(&preg[i]);
 								continue;
 							}
-							regfree(&preg[i]);
+							closedir(dir);
 							return;
 						}
 					} else if (setfree) {

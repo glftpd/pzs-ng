@@ -8,7 +8,7 @@ cd "$(mktemp -d -p "$WORK")"
 # a glftpd PBKDF2 entry for the password "secret"; passchk hashes must never change
 hash='$0a1b2c3d$7f2076efb96fc7f2c642b53e755bdc13e35e3082'
 printf 'bob:%s:100:100::/site:/bin/false\n' "$hash" > passwd
-noasan "glftpd passwd: correct password" "$PC" bob secret passwd
+noasan "glftpd passwd: correct password, no leak" env ASAN_OPTIONS=detect_leaks=1 "$PC" bob secret passwd
 ok "grep -qx MATCH '$WORK/_out'" "glftpd passwd: correct password matches (hash unchanged)"
 noasan "glftpd passwd: wrong password" "$PC" bob wrong passwd
 ok "grep -qx NOMATCH '$WORK/_out'" "glftpd passwd: wrong password rejected"

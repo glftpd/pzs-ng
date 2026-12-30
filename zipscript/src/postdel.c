@@ -371,6 +371,9 @@ main(int argc, char **argv)
 		ng_free(g.l.sfv);
 		ng_free(g.l.sfvbackup);
 		ng_free(g.l.leader);
+		ng_free(target);
+		closedir(dir);
+		closedir(parent);
 
 		if (remove_dot_debug_on_delete)
 			unlink(".debug");

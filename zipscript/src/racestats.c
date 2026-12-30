@@ -121,8 +121,7 @@ main(int argc, char **argv)
 END:
 	free(g.l.race);
 	free(g.l.sfv);
-	free(g.gi);
-	free(g.ui);
+	updatestats_free(&g);
 
 	exit(EXIT_SUCCESS);
 }

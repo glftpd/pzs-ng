@@ -11,7 +11,7 @@ run_zs release.sfv "$d" 0 >/dev/null 2>&1
 for n in $(seq 1 40); do cp "$stage/f$n.r$n" "$d/"; U="racer$n" upload "$d" "f$n.r$n" >/dev/null 2>&1; done
 ok "ls '$d' | grep -q COMPLETE" "release with 40 distinct uploaders completed"
 # racestats takes the release path relative to the site root and chdir()s into it
-noasan "racestats reads a race with 40 distinct uploaders" sh -c "cd / && '$BIN/racestats' '${d#/}'"
+noasan "racestats reads a race with 40 distinct uploaders, no leak" env ASAN_OPTIONS=detect_leaks=1 sh -c "cd / && '$BIN/racestats' '${d#/}'"
 ok "grep -q 'racer40' '$WORK/_out'" "racestats listed the 40th racer"
 if [ "$MODE" != cuftpd ]; then
 	noasan "rescan reads a race with 40 distinct uploaders" sh -c "cd '$d' && '$BIN/rescan'"
@@ -122,6 +122,12 @@ if [ -x "$PC" ]; then
 	ok "grep -qx NOMATCH '$WORK/_out'" "passchk: DES entry checked (NOMATCH for a wrong password)"
 fi
 
+# the suite runs with leak detection off; check a plain upload with it on
+ld=$(mkrel test Leak.Check-GRP); echo data > "$ld/a.r00"
+printf 'a.r00 %s\r\n' "$(crc32hex "$ld/a.r00")" > "$ld/a.sfv"
+ASAN_OPTIONS=detect_leaks=1 noasan "zipscript-c: sfv upload does not leak" upload "$ld" a.sfv
+ASAN_OPTIONS=detect_leaks=1 noasan "zipscript-c: matching upload does not leak" upload "$ld" a.r00
+
 # cleaner.sh: a symlink to another dir must not be descended into
 cl="$WORK/cleaner"; rm -rf "$cl"; mkdir -p "$cl/tree" "$cl/other"
 ln -s /nonexistent "$cl/other/dangling"; ln -s "$cl/other" "$cl/tree/link"
@@ -131,7 +137,8 @@ ok "[ -L '$cl/other/dangling' ]" "cleaner.sh left another dir's links alone"
 # unit checks
 if link_harness "$TESTDIR/fixtures/h_units.c" "$WORK/h_units3" -Dmark_file_as_bad=TRUE -Wl,--wrap=update_lock; then
 	cd "$(mktemp -d -p "$WORK")"
-	noasan "create_dirlist(): names filling the list to limit-1 bytes" "$WORK/h_units3" dirlist
+	noasan "create_dirlist(): names filling the list to limit-1 bytes, no leak" env ASAN_OPTIONS=detect_leaks=1 "$WORK/h_units3" dirlist
+	noasan "findfileextsub(): returned name is not freed memory" "$WORK/h_units3" extsub
 fi
 # plain build: ASan's stack layout would hide avinfo()'s uninitialised read
 if BIN="$WORK/$MODE/zipscript/src" link_harness "$TESTDIR/fixtures/h_units.c" "$WORK/h_units3p" -Wl,--wrap=update_lock; then

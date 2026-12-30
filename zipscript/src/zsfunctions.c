@@ -218,6 +218,7 @@ findfileextsub(const char *dir, char *filetypes, char *subdirs)
 	DIR *d, *subd;
 	char cwd[1024], *ext;
 	static struct dirent *dp, *dp2;
+	static char found[NAME_MAX + 1];	/* dp2 is gone after closedir() */
 
         errno = 0;
 
@@ -248,9 +249,10 @@ findfileextsub(const char *dir, char *filetypes, char *subdirs)
 									ext = dp2->d_name + NAMLEN(dp2) - 1;
 								++ext;
 								if (strcomp(filetypes, ext)) {
+									strlcpy(found, dp2->d_name, sizeof(found));
 									closedir(subd);
 									closedir(d);
-									return dp2->d_name;
+									return found;
 								}
 							}
 						}

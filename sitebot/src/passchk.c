@@ -288,6 +288,7 @@ main(int argc, char *argv[])
 	int            ftpd, z = 0;
 	size_t         filelen;
 	char           *crypted;
+	char           hash      [51];	/* "$" salt "$" sha1, in hex */
 	char           salt      [3];
 	char           *filename;
 
@@ -344,24 +345,10 @@ main(int argc, char *argv[])
 				return 0;
 			}
 		} else if ((int)strlen(buf->pw_passwd) == SHA_DIGEST_LENGTH * 2) {
-			crypted = malloc(SHA_DIGEST_LENGTH * 2 + 1);
-			if (!crypted) {
-				printf
-					("Ooops, couldn't allocate %d bytes of memory for hash.\n",
-					 (SHA_DIGEST_LENGTH * 2 + 1));
-				fclose(fp);
-				return 1;
-			}
+			crypted = hash;
 			pw_encrypt((unsigned char *)argv[z+2], crypted);
 		} else if ((int)strlen(buf->pw_passwd) == 50) {
-			crypted = malloc(51);
-			if (!crypted) {
-				printf
-					("Ooops, couldn't allocate %d bytes of memory for hash.\n",
-					 51);
-				fclose(fp);
-				return 1;
-			}
+			crypted = hash;
 			pw_encrypt_new((unsigned char *)argv[z+2], (unsigned char *)buf->pw_passwd,
 					crypted);
 		} else {
@@ -382,5 +369,6 @@ main(int argc, char *argv[])
 		return 0;
 	}
 	printf("No such user in passwd file!\n");
+	fclose(fp);
 	return 0;
 }

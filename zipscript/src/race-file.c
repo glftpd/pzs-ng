@@ -1824,6 +1824,7 @@ void create_dirlist(const char *dirnames, char *affillist, const int limit)
 				} else {
 					d_log("create_dirlist: Too many dirs - unable to add more.\n");
 					d_log("create_dirlist: List so far = '%s'\n", affillist);
+					closedir(dir);
 					ng_free(dlist);
 					return;
 				}
