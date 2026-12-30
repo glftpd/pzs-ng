@@ -237,9 +237,16 @@ static int t_throttle(const char *rel)
 			_exit(34);
 
 		/* datatype != 0 must bypass throttle and persist immediately. */
-		if (update_lock(&va, 1, 2) <= 0 || read_headdata(va.headpath) != 2) {
+		if (update_lock(&va, 1, 2) <= 0 || read_headdata(va.headpath) != 2 ||
+		    va.data_type != 2 || va.misc.release_type != 2) {
 			remove_lock(&va);
 			_exit(35);
+		}
+		/* Throttled call must still preserve cached release_type/data_type. */
+		va.misc.release_type = 0;
+		if (update_lock(&va, 1, 0) <= 0 || va.misc.release_type != 2 || va.data_type != 2) {
+			remove_lock(&va);
+			_exit(39);
 		}
 
 		/* Cooperative yield must still be observed promptly after the 100ms window. */

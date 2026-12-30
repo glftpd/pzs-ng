@@ -1019,6 +1019,8 @@ lock_headdata(int fd)
 static unsigned long long lock_last_check_ms = 0;
 static pid_t lock_last_pid = 0;
 static char lock_last_path[PATH_MAX];
+static unsigned int lock_last_data_type = 0;
+static unsigned int lock_last_data_completed = 0;
 
 static unsigned long long
 monotonic_ms(void)
@@ -1043,6 +1045,8 @@ reset_lock_throttle(void)
 	lock_last_check_ms = 0;
 	lock_last_pid = 0;
 	lock_last_path[0] = '\0';
+	lock_last_data_type = 0;
+	lock_last_data_completed = 0;
 }
 #else
 #define reset_lock_throttle() ((void)0)
@@ -1131,7 +1135,7 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 		return 1;
 	}
 	
-	raceI->misc.release_type = hd.data_type;
+	raceI->data_type = raceI->misc.release_type = hd.data_type;
 	raceI->misc.data_completed = hd.data_completed;
 
 	if (hd.data_in_use && (!hd.data_pid || !is_process_running(hd.data_pid))) {
@@ -1273,8 +1277,11 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 	    !strcmp(lock_last_path, raceI->headpath)) {
 		unsigned long long now_ms = monotonic_ms();
 
-		if (now_ms >= lock_last_check_ms && now_ms - lock_last_check_ms < 100ULL)
+		if (now_ms >= lock_last_check_ms && now_ms - lock_last_check_ms < 100ULL) {
+			raceI->data_type = raceI->misc.release_type = lock_last_data_type;
+			raceI->misc.data_completed = lock_last_data_completed;
 			return (int)raceI->data_incrementor;
+		}
 	}
 #endif
 
@@ -1312,7 +1319,7 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 		exit(EXIT_FAILURE);
 	}
 
-	raceI->misc.release_type = hd.data_type;
+	raceI->data_type = raceI->misc.release_type = hd.data_type;
 	raceI->misc.data_completed = hd.data_completed;
 
 	unsigned int current_pid = (unsigned int) getpid();
@@ -1338,6 +1345,7 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 
 	if (datatype && counter) {
 		hd.data_type = datatype;
+		raceI->data_type = raceI->misc.release_type = hd.data_type;
 	}
 
 	{
@@ -1364,6 +1372,8 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 			lock_last_check_ms = monotonic_ms();
 			lock_last_pid = (pid_t)current_pid;
 			strlcpy(lock_last_path, raceI->headpath, sizeof(lock_last_path));
+			lock_last_data_type = hd.data_type;
+			lock_last_data_completed = hd.data_completed;
 		} else {
 			reset_lock_throttle();
 		}
