@@ -57,10 +57,36 @@ if ( cd "$ASB/zipscript/src" && rm -f audiosort audiosort.o audiosort-bin.o && m
 	ok "[ -L '$SITE/incoming/music.by.year/2010/Sort_Artist-Sort_Album-2010-GRP' ]" "audiosort created year symlink"
 	ok "[ -L '$SITE/incoming/music.by.artist/S/Sort_Artist-Sort_Album-2010-GRP' ]" "audiosort created artist symlink"
 	ok "[ -L '$SITE/incoming/music.by.group/GRP/Sort_Artist-Sort_Album-2010-GRP' ]" "audiosort created group symlink"
+
+	# Empty dir (no audio files) and empty argv[1] must not crash or read uninitialized info
+	dempty=$(mkrel incoming/mp3 Empty_Dir-2010-GRP)
+	noasan "audiosort skips directory with no audio files cleanly" "$ASB/zipscript/src/audiosort" "$dempty"
+	noasan "audiosort handles empty argv[1] without buffer under-read" sh -c "cd '$dempty' && '$ASB/zipscript/src/audiosort' ''"
+
+	# Existing lowercase group dir (plain and _INT), with leak detection on
+	dbar=$(mkrel incoming/mp3 Sort_Artist-Sort_Album-2010-BAR)
+	cp "$d/01-song.mp3" "$dbar/01-song.mp3"
+	mkdir -p "$SITE/incoming/music.by.group/bar"
+	noasan "audiosort with existing nocase group dir runs clean" env ASAN_OPTIONS=detect_leaks=1 "$ASB/zipscript/src/audiosort" "$dbar"
+	ok "[ -L '$SITE/incoming/music.by.group/bar/Sort_Artist-Sort_Album-2010-BAR' ]" "audiosort matched existing lowercase group dir"
+
+	dint=$(mkrel incoming/mp3 Sort_Artist-Sort_Album-2010-FOO_INT)
+	cp "$d/01-song.mp3" "$dint/01-song.mp3"
+	mkdir -p "$SITE/incoming/music.by.group/foo"
+	noasan "audiosort _INT release with existing nocase group dir runs clean" env ASAN_OPTIONS=detect_leaks=1 "$ASB/zipscript/src/audiosort" "$dint"
+	ok "[ -L '$SITE/incoming/music.by.group/foo/Sort_Artist-Sort_Album-2010-FOO_INT' ]" "audiosort stripped _INT and matched existing group dir case-insensitively"
 else
 	_no "rebuild audiosort with sorting enabled" "$(grep -m1 -E 'error|undefined' "$ASB/as.log")"
 fi
 rm -rf "$ASB"
+
+# 3b. dizreader unit regressions
+if link_harness "$TESTDIR/fixtures/h_diz.c" "$WORK/h_diz"; then
+	diz_saved_pwd=$PWD
+	cd "$(mktemp -d -p "$WORK")"
+	noasan "dizreader.c unit regressions (missing diz, CRLF, CP437, whitespace)" "$WORK/h_diz"
+	cd "$diz_saved_pwd"
+fi
 
 # 4. Multi-disk ZIP release completion (2/2 disks)
 if command -v zip >/dev/null && command -v unzip >/dev/null; then

@@ -45,6 +45,7 @@ void audioSortDir(char *targetDir)
 
 	if (chdir(targetDir) == -1) {
 		d_log("audioSortDir: Failed to chdir() to %s: %s\n", targetDir, strerror(errno));
+		return;
 	}
 	if ((ourDir = opendir(targetDir)) == NULL) {
 		printf("Error: Failed to open dir \"%s\" : %s\n", targetDir, strerror(errno));
@@ -52,7 +53,13 @@ void audioSortDir(char *targetDir)
 	}
 
 	file_target = findfileextfromlist(ourDir, audio_types);
+	if (file_target == NULL) {
+		d_log("audioSortDir: No audio file found in %s - skipping.\n", targetDir);
+		closedir(ourDir);
+		return;
+	}
 
+	memset(&info, 0, sizeof(info));
 	get_audio_info(file_target, &info);
 	audioSort(&info, link_source, link_target);
 
@@ -79,14 +86,16 @@ void audioSort(struct audio *info, char *link_source, char *link_target)
 #endif
 
 	if (subcomp(link_target, NULL)) {
-        	int i, pos = 0;
-	        char sourceDir[PATH_MAX];
-        	for (i = strlen(link_source); i > 0; i--) {
-                	if (link_source[i] == '/')  {  pos = i; break; }
-	        }
-        	strcpy(sourceDir, link_source);
-	        strlcpy(link_source, sourceDir, pos + 1);
-        	extractDirname(link_target, link_source);
+		int i, pos = 0;
+		char sourceDir[PATH_MAX];
+		for (i = (int)strlen(link_source); i > 0; i--) {
+			if (link_source[i] == '/') { pos = i; break; }
+		}
+		if (pos > 0) {
+			strlcpy(sourceDir, link_source, sizeof(sourceDir));
+			strlcpy(link_source, sourceDir, (size_t)pos + 1);
+			extractDirname(link_target, link_source);
+		}
 	}
 
 
@@ -113,15 +122,19 @@ void audioSort(struct audio *info, char *link_source, char *link_target)
 			temp_p = ng_realloc2(temp_p, 2, 1, 0, 1);
 
   #if ( audio_artist_noid3 == FALSE )
-			snprintf(temp_p, 2, "%c", toupper(*info->id3_artist));
+			snprintf(temp_p, 2, "%c", toupper((unsigned char)*info->id3_artist));
   #else
-			snprintf(temp_p, 2, "%c", toupper(*link_target));
+			snprintf(temp_p, 2, "%c", toupper((unsigned char)*link_target));
   #endif
 
  #else
 			temp_p = ng_realloc2(temp_p, strlen(info->id3_artist)+1, 1, 0, 1);
 			snprintf(temp_p, strlen(info->id3_artist)+1, "%s", info->id3_artist);
-			temp_p = check_nocase_linkname(audio_artist_path, temp_p);
+			char *artist_p = check_nocase_linkname(audio_artist_path, temp_p);
+			if (artist_p != temp_p) {
+				ng_free(temp_p);
+				temp_p = artist_p;
+			}
 			space_to_dot(temp_p);
  #endif
 			createlink(audio_artist_path, temp_p, link_source, link_target);
@@ -144,18 +157,24 @@ void audioSort(struct audio *info, char *link_source, char *link_target)
 	temp_p = remove_pattern(temp_p, "_", RP_SHORT_LEFT);
 	n = (int)strlen(temp_p);
 	if (n > 0 && n < 15) {
-		strncpy(temp_nam, temp_p, sizeof(temp_nam));
+		char *group_p = NULL;
+		strlcpy(temp_nam, temp_p, sizeof(temp_nam));
 		if (n > 4) {
 			temp_q = temp_nam + n - 4;
 			if (!strncasecmp(temp_q, "_INT", 4)) {
 				d_log("audioSort:   - Internal release detected\n");
 				*temp_q = '\0';
+				n -= 4;
 			}
 		}
-		d_log("audioSort:   - Valid groupname found: %s (%i) - checking for exisiting sort-dir.\n", temp_nam, n);
-		temp_p = check_nocase_linkname(audio_group_path, temp_p);
-		d_log("audioSort:   - Valid groupname found: %s (%i) - using this.\n", temp_p, n);
-		createlink(audio_group_path, temp_p, link_source, link_target);
+		if (n > 0) {
+			d_log("audioSort:   - Valid groupname found: %s (%i) - checking for exisiting sort-dir.\n", temp_nam, n);
+			group_p = check_nocase_linkname(audio_group_path, temp_nam);
+			d_log("audioSort:   - Valid groupname found: %s (%i) - using this.\n", group_p, n);
+			createlink(audio_group_path, group_p, link_source, link_target);
+			if (group_p != temp_nam)
+				ng_free(group_p);
+		}
 	}
 #endif
 
