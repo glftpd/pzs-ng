@@ -1022,12 +1022,12 @@ lock_headdata(int fd)
  * @progtype: a code for what program calls the lock is found in constants.h
  * @force_lock: used to suggest/force a lock on the file
  *              0 = default, no special treatment
- *		        1 = suggest a lock
+ *              1 = suggest a lock
  *              2 = force a lock
- *              3 = to put in queue
+ *              3 = acquire or report active holder (legacy queue argument ignored)
  * 
  *
- * Return: progtype for active lock being queued, 1 for version mismatch, 0 for success, -1 for failure
+ * Return: progtype for active lock, 1 for version mismatch, 0 for success, -1 for failure
  */
 int
 create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigned int force_lock, unsigned int queue)
@@ -1036,6 +1036,8 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 	HEADDATA	hd;
 	struct stat	head_stat;
 	unsigned int current_pid = (unsigned int)getpid();
+
+	(void)queue;
 
 	/* this should really be moved out of the proc - we'll worry about it later */
 	safe_snprintf(raceI->headpath, PATH_MAX, "%s/%s/headdata", storage, path);
@@ -1062,7 +1064,7 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 		d_log_ext("create_lock", "no previous head file found, initializing new head file.\n");
 		hd.data_version = sfv_version;
 		raceI->data_type = hd.data_type = 0;
-		raceI->data_in_use = hd.data_in_use = progtype;
+		hd.data_in_use = progtype;
 		raceI->data_incrementor = hd.data_incrementor = 1;
 		raceI->data_queue = hd.data_queue = 0;
 		hd.data_qcurrent = 0;
@@ -1071,7 +1073,11 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 		lseek(fd, 0L, SEEK_SET);
 		if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
 			d_log_ext("create_lock", "write failed: %s\n", strerror(errno));
+			raceI->data_in_use = 0;
+			close(fd);
+			return -1;
 		}
+		raceI->data_in_use = progtype;
 		d_log_ext("create_lock", "lock set successfully.\n");
 
 		close(fd);
@@ -1099,81 +1105,40 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 		} else {
 			d_log_ext("create_lock", "re-using head file.\n");
 		}
-		raceI->data_in_use = hd.data_in_use = progtype;
-		raceI->data_incrementor = hd.data_incrementor = 1;
-		raceI->data_queue = hd.data_queue = 0;
-		hd.data_qcurrent = 0;
-		hd.data_pid = current_pid;
-
-		lseek(fd, 0L, SEEK_SET);
-		if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
-			d_log_ext("create_lock", "write failed: %s\n", strerror(errno));
-		}
-		d_log_ext("create_lock", "lock set successfully.\n");
-
-		close(fd);
-		return 0;
+		hd.data_in_use = 0;
+		hd.data_pid = 0;
 	}
 
 	if (force_lock == 2) {
 		d_log_ext("create_lock", "unlock forced.\n");
-		raceI->data_queue = hd.data_queue = 0;
-		hd.data_qcurrent = 0;
 	} else if (hd.data_in_use) {
 		d_log_ext("create_lock", "lock is currently active by %d.\n", hd.data_pid);
 		raceI->data_incrementor = hd.data_incrementor;
-		if (force_lock == 3) {				/* we got a request to queue a lock if active */
-			hd.data_queue++;			/* we increment the number in the queue */
-			raceI->data_queue = hd.data_queue;	/* we give the current queue number to the calling process */
-
-			lseek(fd, 0L, SEEK_SET);
-			if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
-				d_log_ext("create_lock", "write failed: %s\n", strerror(errno));
-			}
-			d_log_ext("create_lock", "lock active - putting you in queue. (%d/%d)\n", hd.data_qcurrent, hd.data_queue);
-		}
-
+		raceI->data_queue = 0;
+		raceI->data_in_use = 0;
 		close(fd);
 		return hd.data_in_use;
-	} else {
-		d_log_ext("create_lock", "lock is currently inactive.\n");
-		/* force_lock == 3 only when queue is 0, so queue behind existing waiters */
-		if (force_lock == 3 && hd.data_queue > 0 && hd.data_queue >= hd.data_qcurrent) {
-			d_log_ext("create_lock", "requested to queue but earlier queued requests exist, not locking!\n");
-			hd.data_queue++;
-			raceI->data_queue = hd.data_queue;
-			raceI->data_incrementor = hd.data_incrementor;
-			lseek(fd, 0L, SEEK_SET);
-			if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
-				d_log_ext("create_lock", "write failed: %s\n", strerror(errno));
-			}
-			d_log_ext("create_lock", "putting you in queue. (%d/%d)\n", hd.data_qcurrent, hd.data_queue);
-
-			close(fd);
-			return -1;
-		} else if (force_lock == 0 && hd.data_queue && (queue > hd.data_qcurrent)) {
-			/* there is a queue and it is not this process' turn yet */
-			raceI->data_incrementor = hd.data_incrementor;
-
-			close(fd);
-			return -1;
-		}
 	}
 
 	if (force_lock == 1) {				/* lock suggested - reseting the incrementor to 0 */
 		d_log_ext("create_lock", "unlock suggested.\n");
 		hd.data_incrementor = 0;
-	} else {							/* either no lock and queue, or unlock is forced. */
+	} else {					/* lock is free or unlock is forced. */
 		hd.data_incrementor = 1;
 		hd.data_in_use = progtype;
 	}
-	
+
 	raceI->data_incrementor = hd.data_incrementor;
+	raceI->data_queue = hd.data_queue = 0;
+	hd.data_qcurrent = 0;
 	hd.data_pid = current_pid;
 
 	lseek(fd, 0L, SEEK_SET);
 	if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
 		d_log_ext("create_lock", "write failed: %s\n", strerror(errno));
+		raceI->data_in_use = 0;
+		close(fd);
+		return -1;
 	}
 	raceI->data_in_use = progtype;
 
@@ -1216,8 +1181,8 @@ remove_lock(struct VARS *raceI)
 		return;
 	}
 
-	if (hd.data_in_use && hd.data_pid && hd.data_pid != (unsigned int)getpid()) {
-		d_log_ext("remove_lock", "not removing lock owned by pid %d\n", hd.data_pid);
+	if (!hd.data_in_use || hd.data_pid != (unsigned int)getpid()) {
+		d_log_ext("remove_lock", "not removing lock (in_use=%u, owner pid=%u)\n", hd.data_in_use, hd.data_pid);
 		close(fd);
 		raceI->data_in_use = 0;
 		return;
@@ -1227,20 +1192,8 @@ remove_lock(struct VARS *raceI)
 	hd.data_pid = 0;
 	hd.data_completed = raceI->misc.data_completed;
 	hd.data_incrementor = 0;
-
-	/* if queue, increase the number in current so the next */
-	/* process can start. */
-	if (hd.data_queue) {
-		++hd.data_qcurrent;
-	}
-
-	/* If the next in line is bigger than the queue itself, */
-	/* it should be fair to assume there is no one else in queue */
-	/* and reset the queue. Normally, this should not happen. */
-	if (hd.data_queue < hd.data_qcurrent) {	
-		hd.data_queue = 0;
-		hd.data_qcurrent = 0;
-	}
+	hd.data_queue = 0;
+	hd.data_qcurrent = 0;
 
 	lseek(fd, 0L, SEEK_SET);
 	if (write(fd, &hd, sizeof(HEADDATA)) != sizeof(HEADDATA)) {
@@ -1249,7 +1202,7 @@ remove_lock(struct VARS *raceI)
 	close(fd);
 	raceI->data_in_use = 0;
 
-	d_log_ext("remove_lock", "queue %d/%d\n", hd.data_qcurrent, hd.data_queue);
+	d_log_ext("remove_lock", "lock removed.\n");
 }
 
 /* update a lock. This should be used after each file checked.
@@ -1319,6 +1272,11 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 		d_log_ext("update_lock", "Oops! Race condition - another process has the lock. pid: %d != %d\n", hd.data_pid, current_pid);
 		close(fd);
 		return -1;
+	}
+
+	if (!counter && !hd.data_in_use) {
+		close(fd);
+		return 0;
 	}
 
 	if (!hd.data_incrementor) {

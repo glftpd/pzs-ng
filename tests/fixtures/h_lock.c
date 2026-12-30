@@ -1,7 +1,9 @@
 /* Regression harness for release locking (create_lock / update_lock / remove_lock).
  * Verifies:
  *   1. A contended create_lock() returns PROGTYPE_ZIPSCRIPT without stalling 1s or
- *      breaking the active holder's lock, and an unowned remove_lock() is a no-op.
+ *      breaking the active holder's lock, an unowned remove_lock() is a no-op,
+ *      a fresh process can acquire after a contended waiter exits and the holder unlocks,
+ *      dead-PID recovery works, and cooperative update_lock(0, 0) signaling works.
  *   2. 6 concurrent workers taking the lock never overlap in the critical section.
  * Prints RESULT:PASS or RESULT:FAIL. */
 #include <errno.h>
@@ -89,7 +91,62 @@ static int t_contended(const char *rel)
 		return check(0, "holder still owns lock after contended child");
 	}
 	remove_lock(&va);
-	return check(1, "contended lock and unowned remove_lock preserve holder lock");
+
+	/* Fresh process must acquire cleanly after a contended waiter exited without claiming. */
+	pid = fork();
+	if (pid == 0) {
+		struct VARS vc;
+
+		memset(&vc, 0, sizeof(vc));
+		if (create_lock(&vc, rel, PROGTYPE_ZIPSCRIPT, 3, 0) != 0)
+			_exit(12);
+		if (update_lock(&vc, 1, 0) <= 0) {
+			remove_lock(&vc);
+			_exit(13);
+		}
+		remove_lock(&vc);
+		_exit(0);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+		return check(0, "fresh process acquired lock after contended waiter exited and holder unlocked");
+
+	/* Dead holder recovery: child acquires lock and exits without calling remove_lock(). */
+	pid = fork();
+	if (pid == 0) {
+		struct VARS vd;
+
+		memset(&vd, 0, sizeof(vd));
+		if (create_lock(&vd, rel, PROGTYPE_ZIPSCRIPT, 3, 0) != 0)
+			_exit(14);
+		_exit(0);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+		return check(0, "dead-holder child acquired lock");
+	memset(&va, 0, sizeof(va));
+	if (create_lock(&va, rel, PROGTYPE_RESCAN, 3, 0) != 0)
+		return check(0, "lock recovered after holder exited without unlocking");
+
+	/* Cooperative yield: contended waiter signals via update_lock(0, 0), holder sees 0. */
+	pid = fork();
+	if (pid == 0) {
+		struct VARS vb;
+
+		memset(&vb, 0, sizeof(vb));
+		if (create_lock(&vb, rel, PROGTYPE_ZIPSCRIPT, 3, 0) != PROGTYPE_RESCAN)
+			_exit(15);
+		update_lock(&vb, 0, 0);
+		_exit(0);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		remove_lock(&va);
+		return check(0, "contended waiter signaled rescan yield");
+	}
+	if (update_lock(&va, 1, 0) != 0) {
+		remove_lock(&va);
+		return check(0, "holder observed cooperative yield from update_lock(0, 0)");
+	}
+	remove_lock(&va);
+	return check(1, "contended lock, unowned remove_lock, post-waiter acquire, dead-PID recovery, and yield");
 }
 
 static int t_mutex(const char *rel, const char *marker)
