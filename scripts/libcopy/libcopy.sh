@@ -115,6 +115,10 @@ lddsequence() {
            # Try to detect if it's 64-bit or 32-bit
            if file -L "$lib" 2>/dev/null | grep -q "x86-64"; then
                libdir="/lib/x86_64-linux-gnu"
+           elif file -L "$lib" 2>/dev/null | grep -Eq "ARM aarch64|aarch64"; then
+               libdir="/lib/aarch64-linux-gnu"
+           elif file -L "$lib" 2>/dev/null | grep -Eq "ARM, EABI5"; then
+               libdir="/lib/arm-linux-gnueabihf"
            elif file -L "$lib" 2>/dev/null | grep -Eq "Intel 80386|80386"; then
                libdir="/lib/i386-linux-gnu"
            else
@@ -220,36 +224,37 @@ case $os in
 		bsdlibs="/usr/libexec/ld.so /usr/libexec/ld.elf_so"
 		;;
 	linux)
-		bsdlibs="/lib/ld-linux.so.2"
-    if [[ ! -e $bsdlibs ]]; then
-   		bsdlibs="/lib64/ld-linux-x86-64.so.2"
-    fi
+		bsdlibs=""
+		for ldpath in \
+		  /lib/ld-linux-aarch64.so.1 /lib/ld-linux-armhf.so.3 \
+		  /lib64/ld-linux-x86-64.so.2 /lib/ld-linux.so.2 \
+		  /lib/ld-musl-aarch64.so.1 /lib/ld-musl-armhf.so.1 \
+		  /lib/ld-musl-x86_64.so.1 /lib/ld-musl-i386.so.1; do
+		  if [ -e "$ldpath" ]; then
+		    bsdlibs="$bsdlibs $ldpath"
+		  fi
+		done
+		bsdlibs="${bsdlibs# }"
+		if [ -z "$bsdlibs" ]; then
+		  case "$(uname -m)" in
+		    aarch64|arm64) bsdlibs="/lib/ld-linux-aarch64.so.1" ;;
+		    armv*l|armhf)  bsdlibs="/lib/ld-linux-armhf.so.3" ;;
+		    x86_64)        bsdlibs="/lib64/ld-linux-x86-64.so.2" ;;
+		    *)             bsdlibs="/lib/ld-linux.so.2" ;;
+		  esac
+		fi
 		echo -e "\nCopying needed resolv-libs (if needed)..."
-		for linuxlib in /lib/libnss_dns* /lib/libresolv* ; do
-		  [[ -e "$linuxlib" ]] && {
-		    echo -n "   $(basename $linuxlib)"
-		    rm -f "$glroot/lib/$(basename $linuxlib)"
-		    cp -fRH $linuxlib $glroot/lib/
-		    echo " OK"
-		  }
-		done
-		for linuxlib in /lib/i386-linux-gnu/libnss_dns* /lib/i386-linux-gnu/libresolv* ; do
-		  [[ -e "$linuxlib" ]] && {
-		    echo -n "   $(basename $linuxlib)"
-		    rm -f "$glroot/lib/i386-linux-gnu/$(basename $linuxlib)"
-		    [[ ! -e $glroot/lib/i386-linux-gnu/ ]] && mkdir $glroot/lib/i386-linux-gnu/
-		    cp -fRH $linuxlib $glroot/lib/i386-linux-gnu/
-		    echo " OK (32bit)"
-		  }
-		done
-		for linuxlib in /lib/x86_64-linux-gnu/libnss_dns* /lib/i386-linux-gnu/libresolv* ; do
-		  [[ -e "$linuxlib" ]] && {
-		    echo -n "   $(basename $linuxlib)"
-		    rm -f "$glroot/lib/x86_64-linux-gnu/$(basename $linuxlib)"
-		    [[ ! -e $glroot/lib/x86_64-linux-gnu/ ]] && mkdir $glroot/lib/x86_64-linux-gnu/
-		    cp -fRH $linuxlib $glroot/lib/x86_64-linux-gnu/
-		    echo " OK (64bit)"
-		  }
+		for linuxdir in /lib /lib64 /lib/i386-linux-gnu /lib/x86_64-linux-gnu /lib/aarch64-linux-gnu /lib/arm-linux-gnueabihf; do
+		  for linuxlib in "$linuxdir"/libnss_dns-*.so "$linuxdir"/libnss_dns.so.* "$linuxdir"/libresolv-*.so "$linuxdir"/libresolv.so.* ; do
+		    [[ -e "$linuxlib" ]] && {
+		      echo -n "   $(basename "$linuxlib")"
+		      mkdir -p "$glroot$linuxdir"
+		      rm -f "$glroot$linuxdir/$(basename "$linuxlib")"
+		      cp -fRH "$linuxlib" "$glroot$linuxdir/"
+		      echo "$linuxdir" >> "$glroot/etc/ld.so.conf"
+		      echo " OK ($linuxdir)"
+		    }
+		  done
 		done
 		echo -n "   resolvconf"
 		[[ -d /etc/resolvconf ]] && {
@@ -279,15 +284,15 @@ if [ ! -z "$bsdlibs" ]; then
             mkdir -p "$glroot$bsdlibdir"
             echo -n "   $(basename $bsdlib): "
             if [ -e "$bsdlib" ]; then
-		rm -f "$glroot$bsdlibdir$(basename $bsdlib)"
-                cp -fRH "$bsdlib" "$glroot$bsdlibdir"
+		rm -f "$glroot$bsdlibdir/$(basename "$bsdlib")"
+                cp -fRH "$bsdlib" "$glroot$bsdlibdir/"
                 echo "OK"
             else
                 echo -n "Searching . . . " 
-                file=$(find / -name $(basename $bsdlib) | head -1)
+                file=$(find / -name "$(basename "$bsdlib")" 2>/dev/null | head -1)
                 if [ -n "$file" ]; then
-		    rm -f "$glroot$bsdlibdir$(basename $file)"
-                    cp -fRH "$file" "$glroot$bsdlibdir"
+		    rm -f "$glroot$bsdlibdir/$(basename "$file")"
+                    cp -fRH "$file" "$glroot$bsdlibdir/"
                     echo "OK"
                 else
                     echo -e '\033[1;31mFailed!\033[0m'
