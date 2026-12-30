@@ -148,7 +148,7 @@ if [ ! -z "$RECVDARGS" ]; then
      fi
     fi
     if [ ! -z "$DOTURL" ]; then
-     DOTURLF="$(basename "$PWD" | sed "s/ /./g")"
+     DOTURLF="./$(basename "$PWD" | sed "s/ /./g")"
      if [ ! "$DOTURL" = "URL" ]; then
       DOTURLF="$DOTURLF"".imdb.html"
       if [ ! -e "$DOTURLF" ] || [ -w "$DOTURLF" ]; then

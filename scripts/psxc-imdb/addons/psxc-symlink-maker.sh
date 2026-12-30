@@ -237,7 +237,7 @@ proc_cleanup() {
   LINK_DST="$(readlink "$1/$LINK")"
   # Targets are relative now; resolve from the sorted dir (host path).
   ( cd "$1" && [ ! -e "$LINK_DST" ] ) &&
-   rm -f "$1`basename "$LINK"`"
+   rm -f "$1/$LINK"
  done
 }
 

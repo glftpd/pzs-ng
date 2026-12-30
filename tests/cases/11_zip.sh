@@ -50,5 +50,8 @@ if [ -x /bin/unzip ]; then
 	de=$(mktemp -d -p "$WORK"); cp "$dd/-foo.zip" "$de/"
 	( cd "$de" && bash "$TREE/scripts/nfoextract/nfoextract.sh" ) >"$WORK/o5" 2>&1
 	ok "[ \"\$(cat '$de/-info.nfo')\" = info ] && [ -s '$de/file_id.diz' ]" "nfoextract handles zip and nfo names starting with -"
+	echo x > "$de/-a.r00"; echo '-a.r00 00000000' > "$de/-a.sfv"
+	( cd "$de" && sed 's/^debug=0/debug=1/' "$TREE/scripts/nfoextract/nfoextract.sh" | bash ) >"$WORK/o6" 2>&1
+	ok "[ -e '$de/.files_uploaded_1' ]" "nfoextract debug mode reads an sfv starting with -"
 else skip "nfoextract: no /bin/unzip"; fi
 summary

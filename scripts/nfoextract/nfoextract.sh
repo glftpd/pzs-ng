@@ -102,7 +102,7 @@ if [ ! $debug -eq 0 ]; then
  if [ ! -z "`ls -1 2>/dev/null | grep "\.[Ss][Ff][Vv]$"`" ]; then
   a=0
   sfv_file=`ls -1 2>/dev/null | grep "\.[Ss][Ff][Vv]$" | head -1`
-  for b in `cat $sfv_file | cut -d " " -f1`; do
+  for b in `cat "./$sfv_file" | cut -d " " -f1`; do
    if [ -e $b ]; then
     let "a = a + 1"
    else

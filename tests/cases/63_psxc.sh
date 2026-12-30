@@ -25,9 +25,9 @@ want "the nuke warning keeps sed characters" "$out" "Rel-GRP: 100% bad ($EVIL)"
 
 # symlink-maker cleanup
 sed -n '/^proc_cleanup() {/,/^}/p;/^proc_cleanup_single() {/,/^}/p' "$P/addons/psxc-symlink-maker.sh" > clean.sh
-mkdir -p Genre/Action rel; echo keep > Genre/Action/file; ln -s ../../gone Genre/Action/Dead; ln -s ../../rel Genre/Action/Live
+mkdir -p Genre/Action rel; echo keep > Genre/Action/file; ln -s ../../gone Genre/Action/Dead; ln -s ../../gone Genre/Action/-Dead; ln -s ../../rel Genre/Action/Live
 ( . ./clean.sh; proc_cleanup_single "$WORK/Genre/" ) 2>/dev/null
-[ ! -L Genre/Action/Dead ] && [ -L Genre/Action/Live ] && _ok "cleanup removes dead links only" || _no "cleanup removes dead links only"
+[ ! -L Genre/Action/Dead ] && [ ! -L Genre/Action/-Dead ] && [ -L Genre/Action/Live ] && _ok "cleanup removes dead links only" || _no "cleanup removes dead links only"
 [ -f Genre/Action/file ] && _ok "cleanup keeps a regular file" || _no "cleanup keeps a regular file"
 
 # an nfo whose name starts with - is a file, not options for grep
@@ -35,6 +35,11 @@ mkdir -p dash; echo 'https://www.imdb.com/title/tt0133093/' > dash/-evil.nfo
 sed -n '/^ FILENAME="\$RECVDARGS"/,/^   RESCAN=/p' "$P/main/psxc-imdb.sh" | sed '$d' > fname.sh
 url=$( cd dash && . "$P/main/psxc-imdb-lib.sh" && RECVDARGS=-evil.nfo && . ../fname.sh && extract_imdb_url "$FILENAME" 1 </dev/null 2>&1 )
 want "the url is read from an nfo starting with -" "$url" "https://www.imdb.com/title/tt0133093"
+
+# the redirect page of a release dir starting with -
+mkdir -p ./-Rel; grep '^ *DOTURLF=.*(basename' "$P/main/psxc-imdb.sh" > url.sh
+( cd ./-Rel && . ../url.sh && echo x > $DOTURLF && chmod 666 $DOTURLF ) 2>/dev/null
+[ "$(stat -c %a ./-Rel/-Rel 2>/dev/null)" = 666 ] && _ok "the redirect page works in a dir starting with -" || _no "the redirect page works in a dir starting with -"
 
 # cleaner.sh removes dead links whose name or dir starts with -
 mkdir -p cl/-dir; ln -s /nonexistent/x cl/-dead; ln -s /nonexistent/x cl/-dir/-dead2; echo keep > cl/-dir/-file
