@@ -770,8 +770,15 @@ main(int argc, char **argv)
 					zip_status = execute_argv(unzip_args);
 				}
 #endif
-				if (zip_status != 0 || (allow_error2_in_unzip == TRUE && errno > 2 )) {
-					d_log("zipscript-c: Integrity check failed (#%d): %s\n", errno, strerror(errno));
+				if (!unzip_status_ok(zip_status, allow_error2_in_unzip)) {
+					if (zip_status == -1)
+						d_log("zipscript-c: Integrity check failed (exec/wait error): %s\n", strerror(errno));
+					else if (WIFEXITED(zip_status))
+						d_log("zipscript-c: Integrity check failed (unzip exit code %d)\n", WEXITSTATUS(zip_status));
+					else if (WIFSIGNALED(zip_status))
+						d_log("zipscript-c: Integrity check failed (unzip killed by signal %d)\n", WTERMSIG(zip_status));
+					else
+						d_log("zipscript-c: Integrity check failed (status %d)\n", zip_status);
 					sprintf(g.v.misc.error_msg, BAD_ZIP);
 					mark_as_bad(g.v.file.name);
 					write_log = g.v.misc.write_log;

@@ -1263,6 +1263,19 @@ execute_argv(char *const argv[])
 	return status;
 }
 
+int
+unzip_status_ok(int status, int allow_err2)
+{
+	int	code;
+
+	if (status == -1 || !WIFEXITED(status))
+		return 0;
+	code = WEXITSTATUS(status);
+	if (code == 0)
+		return 1;
+	return (allow_err2 == TRUE && code <= 2);
+}
+
 /* Execute a configured hook script with a single untrusted argument */
 int
 execute_hook(char *script, char *arg)

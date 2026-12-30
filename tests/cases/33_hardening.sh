@@ -137,4 +137,44 @@ fi
 if BIN="$WORK/$MODE/zipscript/src" link_harness "$TESTDIR/fixtures/h_units.c" "$WORK/h_units3p" -Wl,--wrap=update_lock; then
 	noasan "avinfo(): short avih read reports no stack garbage" "$WORK/h_units3p" avi
 fi
+
+# allow_error2_in_unzip: zipscript-c and rescan must accept unzip exit 2 and reject exit 3
+UZ="$WORK/uz"
+rm -rf "$UZ"; cp -a "$TREE" "$UZ"
+cat > "$WORK/bin/fake_unzip" <<EOF
+#!/bin/sh
+exit "\$(cat "$WORK/fake_unzip.rc")"
+EOF
+chmod +x "$WORK/bin/fake_unzip"
+sed -i '/define[ \t]*\(allow_error2_in_unzip\|unzip_bin\)[ \t]/d' "$UZ/zipscript/conf/zsconfig.h"
+printf '#define allow_error2_in_unzip TRUE\n#define unzip_bin "%s/bin/fake_unzip"\n' "$WORK" >> "$UZ/zipscript/conf/zsconfig.h"
+UBIN="$UZ/zipscript/src"
+utargets="zipscript-c"
+[ "$MODE" != cuftpd ] && utargets="zipscript-c rescan"
+if ( cd "$UBIN" && for b in $utargets; do rm -f "$b" "$b.o"; done && make -j"$(nproc)" $utargets ) >"$WORK/uz.log" 2>&1; then
+	ud=$(mkrel incoming/0day Unzip.Err2-GRP)
+	echo "zipdata" > "$ud/ok.zip"
+	echo 2 > "$WORK/fake_unzip.rc"
+	BIN="$UBIN" upload "$ud" ok.zip >"$WORK/uz1.out" 2>&1; rc=$?
+	ok "[ $rc -eq 0 ]" "zipscript-c accepts unzip exit 2 when allow_error2_in_unzip is TRUE"
+	echo "baddata" > "$ud/bad.zip"
+	echo 3 > "$WORK/fake_unzip.rc"
+	BIN="$UBIN" upload "$ud" bad.zip >"$WORK/uz2.out" 2>&1; rc=$?
+	ok "[ $rc -ne 0 ]" "zipscript-c rejects unzip exit 3 even when allow_error2_in_unzip is TRUE"
+	if [ "$MODE" != cuftpd ]; then
+		ud2=$(mkrel incoming/0day Unzip.Rescan-GRP)
+		echo "zipdata" > "$ud2/ok.zip"
+		echo 2 > "$WORK/fake_unzip.rc"
+		noasan "rescan runs on zip with unzip exit 2" sh -c "cd '$ud2' && '$UBIN/rescan'"
+		ok "[ -f '$ud2/ok.zip' ]" "rescan keeps zip on unzip exit 2 when allow_error2_in_unzip is TRUE"
+		ud3=$(mkrel incoming/0day Unzip.RescanBad-GRP)
+		echo "baddata" > "$ud3/bad.zip"
+		echo 3 > "$WORK/fake_unzip.rc"
+		noasan "rescan runs on zip with unzip exit 3" sh -c "cd '$ud3' && '$UBIN/rescan'"
+		ok "[ ! -f '$ud3/bad.zip' ]" "rescan rejects zip on unzip exit 3 even when allow_error2_in_unzip is TRUE"
+	fi
+else
+	_no "rebuild zipscript-c/rescan with allow_error2_in_unzip" "$(grep -m1 -E 'error|undefined' "$WORK/uz.log")"
+fi
+rm -rf "$UZ"
 summary

@@ -433,7 +433,7 @@ main(int argc, char *argv[])
 						zip_status = execute_argv(unzip_args);
 					}
 #endif
-					if (zip_status == 0 || (allow_error2_in_unzip == TRUE && errno < 3 )) {
+					if (unzip_status_ok(zip_status, allow_error2_in_unzip)) {
 						writerace(g.l.race, &g.v, crc, F_CHECKED);
 					} else {
 						writerace(g.l.race, &g.v, crc, F_BAD);

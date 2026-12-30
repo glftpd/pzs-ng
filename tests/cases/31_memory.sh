@@ -26,4 +26,5 @@ unit dirname   "extractDirname(): root-level path"
 unit mirror    "complete(): preexisting .message replaced by mirror symlink (message_store_in_mirror on)"
 unit convpct   "convert(): %p never rounds to 100% while files are missing"
 unit convbytes "convert()/convert_group(): %b preserves 64-bit byte counts"
+unit unzipok   "unzip_status_ok(): allow_error2_in_unzip checks unzip exit code, not errno"
 summary

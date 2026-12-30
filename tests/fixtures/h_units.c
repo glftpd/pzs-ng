@@ -2,6 +2,7 @@
  * zipscript run.  "h_units NAME" runs one check and prints RESULT:PASS or
  * RESULT:FAIL; memory errors are caught by ASan/UBSan, the harness is built with
  * -Dmark_file_as_bad=TRUE -Dmessage_store_in_mirror=TRUE and -Wl,--wrap=update_lock. */
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include "zsfunctions.h"
@@ -410,6 +411,51 @@ static int t_convbytes(void)
 	return check(!strcmp(convert_group(&v, &gr, "%b", 0), "5368709120"), "convert_group() %b preserves 5 GiB");
 }
 
+static int child_status(int rc, int sig)
+{
+	int status = -1;
+	pid_t pid = fork();
+
+	if (pid == 0) {
+		if (sig)
+			raise(sig);
+		_exit(rc);
+	}
+	if (pid > 0)
+		waitpid(pid, &status, 0);
+	return status;
+}
+
+/* unzip_status_ok(): allow_error2_in_unzip checks unzip's exit code, not errno */
+static int t_unzipok(void)
+{
+	int s0 = child_status(0, 0);
+	int s1 = child_status(1, 0);
+	int s2 = child_status(2, 0);
+	int s3 = child_status(3, 0);
+	int s9 = child_status(9, 0);
+	int sk = child_status(0, SIGKILL);
+
+	errno = 99;
+	if (check(unzip_status_ok(s0, FALSE) == 1 && unzip_status_ok(s0, TRUE) == 1,
+	          "exit 0 accepted regardless of errno"))
+		return 1;
+	errno = 0;
+	if (check(unzip_status_ok(s1, FALSE) == 0 && unzip_status_ok(s2, FALSE) == 0,
+	          "exit 1 and 2 rejected when allow_error2_in_unzip is FALSE"))
+		return 1;
+	errno = 99;
+	if (check(unzip_status_ok(s1, TRUE) == 1 && unzip_status_ok(s2, TRUE) == 1,
+	          "exit 1 and 2 accepted when allow_error2_in_unzip is TRUE"))
+		return 1;
+	errno = 0;
+	if (check(unzip_status_ok(s3, TRUE) == 0 && unzip_status_ok(s9, TRUE) == 0,
+	          "exit 3 and 9 rejected even when allow_error2_in_unzip is TRUE"))
+		return 1;
+	return check(unzip_status_ok(-1, TRUE) == 0 && unzip_status_ok(sk, TRUE) == 0,
+	             "wait failure (-1) and signal death rejected");
+}
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -434,6 +480,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "mirror")) return t_mirror();
 	if (!strcmp(t, "convpct")) return t_convpct();
 	if (!strcmp(t, "convbytes")) return t_convbytes();
+	if (!strcmp(t, "unzipok")) return t_unzipok();
 	fprintf(stderr, "unknown test %s\n", t);
 	return 2;
 }
