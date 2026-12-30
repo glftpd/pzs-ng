@@ -96,6 +96,13 @@ namespace eval ::ngBot::plugin::Blow {
 	## Note: If set to false, you might want to set checkCbc to 0 or 1
 	variable keyxCbcForce true
 	##
+	## Default CBC key exchange syntax when the bot initiates keyx:
+	##   "fish"        -> DH1080_INIT <pubkey> CBC (FiSH_10, FiSH-irssi, WeeChat)
+	##   "mircryption" -> DH1080_INIT_cbc <pubkey> (Mircryption)
+	## Incoming keyx requests in either syntax are always answered in matching syntax,
+	## and a nick's last negotiated CBC syntax is remembered for future bot-initiated keyx.
+	variable keyxCbcStyle "fish"
+	##
 	## Enabling ONE of these 3 methods is REQUIRED for DH key exchange to work
 	## Set either blowso or fishpy. Using method 2 or 3 is recommended.
 	##
@@ -343,66 +350,138 @@ namespace eval ::ngBot::plugin::Blow {
 	####
 	# Blow::keyx_nick
 	#
-	# Called on nick events. Moves the blowkey from the old nickname to the new nickname, if one exists.
+	# Called on nick events. Moves the blowkey and in-flight keyx state from the old nickname to the new nickname, if any exist.
 	#
 	proc keyx_nick {nick host hand chan newnick} {
+		variable ns
 		variable blowkey
-		variable keyxinit
+		variable blowinit
+		variable blowinit_cbc
+		variable keyxstyle
 		variable keyxtimer
 		variable keyxqueue
+		variable keyxTimeout
 
-		foreach var [list "blowkey" "keyxinit" "keyxtimer" "keyxqueue"] {
-			if {[info exists $var($nick)]} {
-				set $var($newnick) $var($nick)
-				unset $var($nick)
+		set lnick [string tolower $nick]
+		set lnew  [string tolower $newnick]
+
+		# Move blowkey (matching case-insensitively in case stored with different casing).
+		foreach k [array names blowkey] {
+			if {[string equal -nocase $k $nick]} {
+				set blowkey($newnick) $blowkey($k)
+				if {$k ne $newnick} { unset blowkey($k) }
+				break
 			}
+		}
+
+		foreach var [list "blowinit" "blowinit_cbc" "keyxstyle" "keyxqueue"] {
+			upvar 0 $var arr
+			if {[info exists arr($lnick)]} {
+				set arr($lnew) $arr($lnick)
+				if {$lnick ne $lnew} { unset arr($lnick) }
+			}
+		}
+		if {[info exists keyxtimer($lnick)]} {
+			catch {killutimer $keyxtimer($lnick)}
+			unset keyxtimer($lnick)
+			set timeout [expr { [string is integer -strict $keyxTimeout] && $keyxTimeout > 0 ? $keyxTimeout : 120 }]
+			set keyxtimer($lnew) [utimer $timeout [list ${ns}::keyx_queue_delete $lnew]]
 		}
 	}
 
+	proc keyx_set_blowkey {nick value} {
+		variable blowkey
+
+		foreach k [array names blowkey] {
+			if {[string equal -nocase $k $nick] && $k ne $nick} {
+				unset blowkey($k)
+			}
+		}
+		set blowkey($nick) $value
+	}
+
 	proc keyx_generate {target name_public {name_private ""}} {
+		variable ns
 		variable blowso
 		variable blowinit
 		variable fishpy
-		variable keyxCbc
 
-		if {![info exists blowinit($target)]} {
-			upvar $name_public key_public
-			if {$name_private != ""} { upvar $name_private key_private }
+		set ltarget [string tolower $target]
 
-			## IMPORTANT: the 2 variables should be at least 200 bytes each!
-			## You might run into a crash, if they are too small!
-			set key_private [string repeat x 300]
-			set key_public [string repeat x 300]
-
-			# Overwrites the variables with the generated values.
-			if {![string equal $blowso ""]} {
-				DH1080gen $key_private $key_public
-				# remove null termination char from c string
-				regsub -all {\000.*} $key_public "" key_public
-			} elseif {![string equal $fishpy ""]} {
-				lassign [exec $fishpy DH1080gen $key_private $key_public] key_private key_public
-			}
-			if {[IsTrue $keyxCbc]} {
-				append key_public " CBC"
-			}
-			# Only set blowinit if we're initiating the handshake.
-			if {$name_private == ""} {
-				set blowinit($target) $key_private
-			}
-
-			return 1
+		# When initiating ($name_private == ""), do not overwrite an in-flight handshake.
+		if {$name_private == "" && [info exists blowinit($ltarget)]} {
+			return 0
 		}
 
-		return 0
+		upvar $name_public key_public
+		if {$name_private != ""} { upvar $name_private key_private }
+
+		## IMPORTANT: the 2 variables should be at least 200 bytes each!
+		## You might run into a crash, if they are too small!
+		set key_private [string repeat x 300]
+		set key_public [string repeat x 300]
+
+		# Overwrites the variables with the generated values.
+		if {![string equal $blowso ""]} {
+			if {[catch {DH1080gen $key_private $key_public} err]} {
+				${ns}::Error "DH1080gen failed: $err"
+				return 0
+			}
+			# remove null termination char from c string
+			regsub -all {\000.*} $key_public "" key_public
+			regsub -all {\000.*} $key_private "" key_private
+		} elseif {![string equal $fishpy ""]} {
+			if {[catch {exec -- $fishpy DH1080gen $key_private $key_public} out]} {
+				${ns}::Error "fishpy DH1080gen failed: $out"
+				return 0
+			}
+			lassign $out key_private key_public
+		} else {
+			return 0
+		}
+
+		# Only set blowinit if we're initiating the handshake.
+		if {$name_private == ""} {
+			set blowinit($ltarget) $key_private
+		}
+
+		return 1
 	}
 
 	proc keyx_init {target} {
 		variable ns
-		variable np
+		variable keyxCbc
+		variable keyxCbcStyle
+		variable keyxstyle
+		variable blowinit_cbc
+		variable keyxtimer
+		variable keyxTimeout
+
+		set ltarget [string tolower $target]
 
 		if {[${ns}::keyx_generate $target my_key_pub]} {
-			putquick2 "NOTICE $target :DH1080_INIT $my_key_pub"
-			${ns}::Debug "keyx_init: Sending DH1080 public key to $target."
+			if {[IsTrue $keyxCbc]} {
+				set style $keyxCbcStyle
+				if {[info exists keyxstyle($ltarget)]} {
+					set style $keyxstyle($ltarget)
+				}
+				set blowinit_cbc($ltarget) 1
+				if {[string equal -nocase $style "mircryption"]} {
+					putquick2 "NOTICE $target :DH1080_INIT_cbc $my_key_pub"
+					${ns}::Debug "keyx_init: Sending DH1080 public key to $target (Mircryption CBC mode)."
+				} else {
+					putquick2 "NOTICE $target :DH1080_INIT $my_key_pub CBC"
+					${ns}::Debug "keyx_init: Sending DH1080 public key to $target (FiSH CBC mode)."
+				}
+			} else {
+				set blowinit_cbc($ltarget) 0
+				putquick2 "NOTICE $target :DH1080_INIT $my_key_pub"
+				${ns}::Debug "keyx_init: Sending DH1080 public key to $target (ECB mode)."
+			}
+			if {![info exists keyxtimer($ltarget)]} {
+				set timeout [expr { [string is integer -strict $keyxTimeout] && $keyxTimeout > 0 ? $keyxTimeout : 120 }]
+				set keyxtimer($ltarget) [utimer $timeout [list ${ns}::keyx_queue_delete $ltarget]]
+			}
 		}
 	}
 
@@ -414,6 +493,8 @@ namespace eval ::ngBot::plugin::Blow {
 		variable blowso
 		variable blowkey
 		variable blowinit
+		variable blowinit_cbc
+		variable keyxstyle
 		variable fishpy
 		variable keyxCbc
 		variable keyxCbcForce
@@ -435,62 +516,129 @@ namespace eval ::ngBot::plugin::Blow {
 			}
 		}
 
-		set text [split $text]
-		set len [string length [lindex $text 1]]
-		variable mode_msg ""
-		if {[string match [lindex $text end] "CBC"] || [lsearch {DH1080_INIT_CBC DH1080_FINISH_CBC} [string toupper [lindex $text 0]]] != -1} {
-			variable mode_msg " (CBC mode)"
-		} elseif {[IsTrue $keyxCbcForce]} {
-			return
-		}
+		set lnick [string tolower $nick]
+		set tokens [regexp -all -inline {\S+} $text]
+		set cmd [string toupper [lindex $tokens 0]]
+		set his_key_pub [lindex $tokens 1]
+		set len [string length $his_key_pub]
+		set is_mircryption_cbc [expr {$cmd eq "DH1080_INIT_CBC" || $cmd eq "DH1080_FINISH_CBC"}]
+		set is_fish_cbc [expr {!$is_mircryption_cbc && [string equal -nocase [lindex $tokens 2] "CBC"]}]
+		set is_cbc [expr {$is_mircryption_cbc || $is_fish_cbc}]
 
-		switch -- [string toupper [lindex $text 0]] {
-			DH1080_INIT {
-				if { ($len > 178) || ($len < 182) } {
-					if {[${ns}::keyx_generate $nick my_key_pub my_key_prv]} {
-						putquick2 "NOTICE $nick :DH1080_FINISH $my_key_pub"
-						set his_key_pub [lindex $text 1]
-						if {![regexp {^[A-Za-z0-9+/=]+$} $his_key_pub]} {
-							${ns}::Debug "keyx_bind: ignoring malformed DH1080 public key from $nick"
+		switch -- $cmd {
+			DH1080_INIT -
+			DH1080_INIT_CBC {
+				if {!$is_cbc && [IsTrue $keyxCbcForce]} {
+					${ns}::Debug "keyx_bind: ignoring ECB $cmd from $nick (keyxCbcForce enabled)."
+					return 1
+				}
+				if {$len < 178 || $len > 182 || ![regexp {^[A-Za-z0-9+/=]+$} $his_key_pub]} {
+					${ns}::Debug "keyx_bind: ignoring malformed DH1080 public key from $nick"
+					return 1
+				}
+				if {[${ns}::keyx_generate $nick my_key_pub my_key_prv]} {
+					set secret $his_key_pub
+					if {![string equal $blowso ""]} {
+						if {[catch {DH1080comp $my_key_prv $secret} err]} {
+							${ns}::Error "DH1080comp failed for $nick: $err"
 							return 1
 						}
-
-						if {![string equal $blowso ""]} {
-							DH1080comp $my_key_prv $his_key_pub
-						} elseif {![string equal $fishpy ""]} {
-							set his_key_pub [exec $fishpy DH1080comp $my_key_prv $his_key_pub]
+						regsub -all {\000.*} $secret "" secret
+					} elseif {![string equal $fishpy ""]} {
+						if {[catch {exec -- $fishpy DH1080comp $my_key_prv $secret} secret]} {
+							${ns}::Error "fishpy DH1080comp failed for $nick: $secret"
+							return 1
 						}
-						set blowkey($nick) $his_key_pub
-						${ns}::Debug "keyx_bind: Received DH1080 public key from $nick. Sending DH1080 public key to $nick${mode_msg}."
-
-						${ns}::keyx_queue_flush $nick
-
+						set secret [string trim $secret]
+					} else {
 						return 1
 					}
+					if {[string equal $secret ""]} {
+						${ns}::Error "keyx_bind: empty shared secret for $nick"
+						return 1
+					}
+
+					if {$is_mircryption_cbc} {
+						putquick2 "NOTICE $nick :DH1080_FINISH_cbc $my_key_pub"
+						${ns}::keyx_set_blowkey $nick "cbc:$secret"
+						set keyxstyle($lnick) "mircryption"
+						set mode_msg " (Mircryption CBC mode)"
+					} elseif {$is_fish_cbc} {
+						putquick2 "NOTICE $nick :DH1080_FINISH $my_key_pub CBC"
+						${ns}::keyx_set_blowkey $nick "cbc:$secret"
+						set keyxstyle($lnick) "fish"
+						set mode_msg " (FiSH CBC mode)"
+					} else {
+						putquick2 "NOTICE $nick :DH1080_FINISH $my_key_pub"
+						${ns}::keyx_set_blowkey $nick $secret
+						set mode_msg " (ECB mode)"
+					}
+					${ns}::Debug "keyx_bind: Received DH1080 public key from $nick. Sending DH1080 public key to $nick${mode_msg}."
+
+					${ns}::keyx_queue_flush $nick
+					${ns}::keyx_queue_delete $nick
+
+					return 1
 				}
 			}
-			DH1080_FINISH {
-				if { ($len > 178) || ($len < 182) } {
-					if {[info exists blowinit($nick)]} {
-						set his_key_pub [lindex $text 1]
-						if {![regexp {^[A-Za-z0-9+/=]+$} $his_key_pub]} {
-							${ns}::Debug "keyx_bind: ignoring malformed DH1080 public key from $nick"
-							unset blowinit($nick)
-							return 1
-						}
-						if {![string equal $blowso ""]} {
-							DH1080comp $blowinit($nick) $his_key_pub
-						} elseif {![string equal $fishpy ""]} {
-							set his_key_pub [exec $fishpy DH1080comp $blowinit($nick) $his_key_pub]
-						}
-						set blowkey($nick) $his_key_pub
-						unset blowinit($nick)
-						${ns}::Debug "keyx_bind: Received DH1080 public key from $nick${mode_msg}."
-
-						${ns}::keyx_queue_flush $nick
-
+			DH1080_FINISH -
+			DH1080_FINISH_CBC {
+				if {[info exists blowinit($lnick)]} {
+					if {!$is_cbc && [IsTrue $keyxCbcForce]} {
+						${ns}::Debug "keyx_bind: rejecting ECB $cmd from $nick (keyxCbcForce enabled)."
+						${ns}::keyx_queue_delete $nick
 						return 1
 					}
+					if {$len < 178 || $len > 182 || ![regexp {^[A-Za-z0-9+/=]+$} $his_key_pub]} {
+						${ns}::Debug "keyx_bind: ignoring malformed DH1080 public key from $nick"
+						${ns}::keyx_queue_delete $nick
+						return 1
+					}
+					set secret $his_key_pub
+					if {![string equal $blowso ""]} {
+						if {[catch {DH1080comp $blowinit($lnick) $secret} err]} {
+							${ns}::Error "DH1080comp failed for $nick: $err"
+							${ns}::keyx_queue_delete $nick
+							return 1
+						}
+						regsub -all {\000.*} $secret "" secret
+					} elseif {![string equal $fishpy ""]} {
+						if {[catch {exec -- $fishpy DH1080comp $blowinit($lnick) $secret} secret]} {
+							${ns}::Error "fishpy DH1080comp failed for $nick: $secret"
+							${ns}::keyx_queue_delete $nick
+							return 1
+						}
+						set secret [string trim $secret]
+					} else {
+						${ns}::keyx_queue_delete $nick
+						return 1
+					}
+					if {[string equal $secret ""]} {
+						${ns}::Error "keyx_bind: empty shared secret for $nick"
+						${ns}::keyx_queue_delete $nick
+						return 1
+					}
+
+					set init_was_cbc [expr {[info exists blowinit_cbc($lnick)] && $blowinit_cbc($lnick)}]
+					if {$init_was_cbc && $is_cbc} {
+						${ns}::keyx_set_blowkey $nick "cbc:$secret"
+						if {$is_mircryption_cbc} {
+							set keyxstyle($lnick) "mircryption"
+							set mode_msg " (Mircryption CBC mode)"
+						} else {
+							set keyxstyle($lnick) "fish"
+							set mode_msg " (FiSH CBC mode)"
+						}
+					} else {
+						${ns}::keyx_set_blowkey $nick $secret
+						set mode_msg " (ECB mode)"
+					}
+					${ns}::Debug "keyx_bind: Received DH1080 public key from $nick${mode_msg}."
+
+					${ns}::keyx_queue_flush $nick
+					${ns}::keyx_queue_delete $nick
+
+					return 1
 				}
 			}
 			DH1024_INIT {
@@ -508,34 +656,45 @@ namespace eval ::ngBot::plugin::Blow {
 		variable keyxqueue
 		variable keyxTimeout
 
-		# Clean up the queue variable if the keyx handshake isnt completed
-		# within 120 seconds.
-		if {![info exists keyxtimer($target)]} {
-			set timeout [expr { [string is integer $keyxTimeout] ? $keyxTimeout : 120 }]
-			set keyxtimer($target) [utimer $timeout [list ${ns}::keyx_queue_delete $target]]
+		set ltarget [string tolower $target]
+
+		# Clean up the queue and pending handshake if keyx isnt completed
+		# within keyxTimeout seconds.
+		if {![info exists keyxtimer($ltarget)]} {
+			set timeout [expr { [string is integer -strict $keyxTimeout] && $keyxTimeout > 0 ? $keyxTimeout : 120 }]
+			set keyxtimer($ltarget) [utimer $timeout [list ${ns}::keyx_queue_delete $ltarget]]
 		}
 
-		lappend keyxqueue($target) $type $command $text $option
+		lappend keyxqueue($ltarget) $type $command $text $option
 	}
 
 	proc keyx_queue_delete {target} {
 		variable keyxqueue
 		variable keyxtimer
+		variable blowinit
+		variable blowinit_cbc
 
-		catch {killutimer $keyxtimer($target)}
-		catch {unset keyxtimer($target)}
-		catch {unset keyxqueue($target)}
+		set ltarget [string tolower $target]
+
+		if {[info exists keyxtimer($ltarget)]} {
+			catch {killutimer $keyxtimer($ltarget)}
+			unset keyxtimer($ltarget)
+		}
+		catch {unset keyxqueue($ltarget)}
+		catch {unset blowinit($ltarget)}
+		catch {unset blowinit_cbc($ltarget)}
 	}
 
 	proc keyx_queue_flush {target} {
 		variable ns
-		variable blowkey
 		variable keyxqueue
 
-		if {![info exists keyxqueue($target)] || ![info exists blowkey($target)]} { return }
+		set ltarget [string tolower $target]
+		set key [${ns}::getKey $target]
+		if {![info exists keyxqueue($ltarget)] || [string equal $key ""]} { return }
 
-		foreach {type command text option} $keyxqueue($target) {
-			${ns}::put_encrypted $target $type $command $text $blowkey($target) $option
+		foreach {type command text option} $keyxqueue($ltarget) {
+			${ns}::put_encrypted $target $type $command $text $key $option
 		}
 
 		${ns}::keyx_queue_delete $target
@@ -598,7 +757,7 @@ namespace eval ::ngBot::plugin::Blow {
 		}
 
 		set key [${ns}::getKey $target]
-		variable cbcText [IsTrue [string match "\\**" $text]]
+		set cbcText [IsTrue [string match "\\**" $text]]
 
 		# If we received an encrypted private message, don't have a key
 		# for the user and it was trigger by a MSG bind, reinit a key exchange.
@@ -607,7 +766,7 @@ namespace eval ::ngBot::plugin::Blow {
 				putserv "PRIVMSG $nick :$checkCbcMsg"
 				return 1
 			}
-			if {![info exists blowinit($target)]} {
+			if {![info exists blowinit([string tolower $target])]} {
 				${ns}::keyx_init $target
 
 				putserv "PRIVMSG $target :Unable to decrypt last message, redid key exchange. Please try again."
@@ -629,11 +788,16 @@ namespace eval ::ngBot::plugin::Blow {
 					}
 				}
 				if {$checkCbc == 4} {
-					variable userHost [getchanhost $nick]
+					set userHost [getchanhost $nick]
 					if {[string equal "" $userHost]} {
 						set userHost "*@*"
 					}
 					newchanban $target $nick!$userHost $botnick $checkCbcMsg
+				}
+				return
+			} elseif {!$ispub} {
+				if {$checkCbc >= 2} {
+					putserv "PRIVMSG $nick :$checkCbcMsg"
 				}
 				return
 			}
@@ -791,22 +955,23 @@ namespace eval ::ngBot::plugin::Blow {
 
 		set ltext [split $text]
 		set target [lindex $ltext 1]
+		set ltarget [string tolower $target]
 		set key [${ns}::getKey $target]
 
 		# Key exchange is turned on, message is not being sent to a channel,
 		# we're supposed to encrypt this type of message and there isnt
-		# already already a key for this target.
+		# already a key for this target.
 		if {[IsTrue $keyx] && [regexp -- {^[^&#]} $target] && \
 			[IsTrue [${ns}::encryptThis $text]] && ![IsTrue [${ns}::matchChan $target]]} {
 			 # Initiate if we haven't already.
-			if {![info exists blowinit($target)]} {
-				# Will set blowinit($target)
+			if {![info exists blowinit($ltarget)]} {
+				# Will set blowinit($ltarget)
 				${ns}::keyx_init $target
 			}
 		}
 
-		if {([IsTrue [${ns}::encryptThis $text]] && ![string equal $key ""]) || [info exists blowinit($target)]} {
-			if {![string equal $key ""] || [info exists blowinit($target)]} {
+		if {[IsTrue [${ns}::encryptThis $text]] && (![string equal $key ""] || [info exists blowinit($ltarget)])} {
+			if {![string equal $key ""] || [info exists blowinit($ltarget)]} {
 				## we have to encrypt this
 				set command [lindex $ltext 0]
 
@@ -965,6 +1130,8 @@ namespace eval ::ngBot::plugin::Blow {
 			bind nick - * ${ns}::keyx_nick
 			bind notc - "DH1080_INIT *" ${ns}::keyx_bind
 			bind notc - "DH1080_FINISH *" ${ns}::keyx_bind
+			bind notc - "DH1080_INIT_cbc *" ${ns}::keyx_bind
+			bind notc - "DH1080_FINISH_cbc *" ${ns}::keyx_bind
 		}
 		if {([info exists topictrigger]) && (![string equal $topictrigger ""])} {
 			bind pub - $topictrigger ${ns}::IrcTopic
@@ -1024,6 +1191,8 @@ namespace eval ::ngBot::plugin::Blow {
 			catch {unbind nick - * ${ns}::keyx_nick}
 			catch {unbind notc - "DH1080_INIT *" ${ns}::keyx_bind}
 			catch {unbind notc - "DH1080_FINISH *" ${ns}::keyx_bind}
+			catch {unbind notc - "DH1080_INIT_cbc *" ${ns}::keyx_bind}
+			catch {unbind notc - "DH1080_FINISH_cbc *" ${ns}::keyx_bind}
 		}
 		if {([info exists topictrigger]) && (![string equal $topictrigger ""])} {
 			catch {unbind pub - $topictrigger ${ns}::IrcTopic}
