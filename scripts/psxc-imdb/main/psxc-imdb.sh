@@ -73,6 +73,8 @@ if [ ! -z "$RECVDARGS" ]; then
 # PATH=$PATHCHROOTED
 # IMDBLOG=$IMDBLOGCHROOTED
  FILENAME="$RECVDARGS"
+ # a name starting with - would be read as options by grep
+ case "$FILENAME" in -*) FILENAME="./$FILENAME" ;; esac
    RESCAN="${PSXC_IMDB_RESCAN:-}"
    MYTMPFILE=$(strip_glroot "$TMPRESCANFILE")
    PSXCFLAG=$(head -n 1 "$MYTMPFILE" 2>/dev/null | tr -cd '0-9')
@@ -180,7 +182,7 @@ if [ ! -z "$RECVDARGS" ]; then
    # .nfo is present). Only for rescan runs with FIXDIRTIME enabled; default is
    # "" - the script does not actively touch directory timestamps.
    if [ ! -z "$FIXDIRTIME" ] && [ ! -z "$RESCAN" ]; then
-    NFO="$(ls -1 *.[Nn][Ff][Oo] 2>/dev/null | head -n 1)"
+    NFO="$(ls -1 -- *.[Nn][Ff][Oo] 2>/dev/null | head -n 1)"
     if [ ! -z "$NFO" ]; then
      touch -r "$NFO" "$(pwd)" >/dev/null 2>&1
     elif [ -f "$DIRDATE_CARRIER" ]; then

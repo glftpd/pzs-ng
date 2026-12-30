@@ -35,4 +35,20 @@ ok "[ $rc -eq 0 ]" "zip containing symlinks processed cleanly"
 ok "[ ! -e '$dsym/file_id.diz' ] && [ ! -L '$dsym/file_id.diz' ]" "symlink file_id.diz not left in release dir"
 ok "[ ! -e '$dsym/evil.nfo' ] && [ ! -L '$dsym/evil.nfo' ]" "symlink evil.nfo not left in release dir"
 ok "[ \"\$(stat -c '%a' '$WORK/zip_secret.txt')\" = 600 ]" "symlink target permissions untouched"
+
+# a zip whose own name starts with -
+dd=$(mkrel test Zip.Dash-GRP); src3=$(mktemp -d -p "$WORK")
+( cd "$src3" && printf 'Dash\n[01/03]\n' > FILE_ID.DIZ && echo banned > sfv.crc && echo info > ./-Info.NFO \
+  && zip -q "$dd/-foo.zip" -- FILE_ID.DIZ sfv.crc -Info.NFO )
+upload "$dd" -foo.zip >"$WORK/o4" 2>&1; rc=$?
+ok "[ $rc -eq 0 ]" "zip named like an option accepted"
+ok "! unzip -l '$dd/-foo.zip' | grep -q 'sfv.crc'" "banned member removed from a zip named like an option"
+ok "[ -f '$dd/file_id.diz' ] && grep -q '1/3' '$WORK/o4'" "upper-case FILE_ID.DIZ extracted and read"
+
+# nfoextract.sh has /bin/unzip hard-coded
+if [ -x /bin/unzip ]; then
+	de=$(mktemp -d -p "$WORK"); cp "$dd/-foo.zip" "$de/"
+	( cd "$de" && bash "$TREE/scripts/nfoextract/nfoextract.sh" ) >"$WORK/o5" 2>&1
+	ok "[ \"\$(cat '$de/-info.nfo')\" = info ] && [ -s '$de/file_id.diz' ]" "nfoextract handles zip and nfo names starting with -"
+else skip "nfoextract: no /bin/unzip"; fi
 summary

@@ -29,4 +29,15 @@ mkdir -p Genre/Action rel; echo keep > Genre/Action/file; ln -s ../../gone Genre
 ( . ./clean.sh; proc_cleanup_single "$WORK/Genre/" ) 2>/dev/null
 [ ! -L Genre/Action/Dead ] && [ -L Genre/Action/Live ] && _ok "cleanup removes dead links only" || _no "cleanup removes dead links only"
 [ -f Genre/Action/file ] && _ok "cleanup keeps a regular file" || _no "cleanup keeps a regular file"
+
+# an nfo whose name starts with - is a file, not options for grep
+mkdir -p dash; echo 'https://www.imdb.com/title/tt0133093/' > dash/-evil.nfo
+sed -n '/^ FILENAME="\$RECVDARGS"/,/^   RESCAN=/p' "$P/main/psxc-imdb.sh" | sed '$d' > fname.sh
+url=$( cd dash && . "$P/main/psxc-imdb-lib.sh" && RECVDARGS=-evil.nfo && . ../fname.sh && extract_imdb_url "$FILENAME" 1 </dev/null 2>&1 )
+want "the url is read from an nfo starting with -" "$url" "https://www.imdb.com/title/tt0133093"
+
+# cleaner.sh removes dead links whose name or dir starts with -
+mkdir -p cl/-dir; ln -s /nonexistent/x cl/-dead; ln -s /nonexistent/x cl/-dir/-dead2; echo keep > cl/-dir/-file
+( cd cl && bash "$TREE/scripts/cleaner/cleaner.sh" ) >/dev/null 2>&1
+[ ! -L cl/-dead ] && [ ! -L cl/-dir/-dead2 ] && [ -f cl/-dir/-file ] && _ok "cleaner handles names starting with -" || _no "cleaner handles names starting with -"
 summary

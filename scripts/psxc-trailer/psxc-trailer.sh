@@ -156,7 +156,7 @@ wgetflags2='--ignore-length --timeout=10 -U QuickTime/7.6.2 (qtver=7.6.2;os=Wind
 
 # code below
 [[ "$1" != "" && -d "$1" ]] && {
-  cd $1
+  cd -- "$1"
 }
 [[ "$(basename "$PWD" | grep -E "$subdirs")" != "" ]] && {
   cd $(dirname "$PWD")

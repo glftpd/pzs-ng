@@ -119,7 +119,7 @@ if [ -z "$(echo "$@" | grep -e '[nN][oO][fF][iI][lL][eE]')" ]; then
 fi
 
 proc_doscan() {
- IMDB_NFO="$(ls -1 *.[Nn][Ff][Oo] 2>/dev/null)"
+ IMDB_NFO="$(ls -1 -- *.[Nn][Ff][Oo] 2>/dev/null)"
  NFO_CNT="$(echo "$IMDB_NFO" | wc -l)"
  [[ 1 -lt $NFO_CNT ]] && echo "WARNING: More than one nfo found" >&2
  [[ -z "$IMDB_NFO" ]] && echo "WARNING: No nfo found" >&2

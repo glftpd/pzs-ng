@@ -69,22 +69,24 @@ if [ -z "$nfocount" ] ; then
  for file in $files; do
   nfocount=`ls -1 2> /dev/null | grep "\.[Nn][Ff][Oo]$"`
   if [ -z "$nfocount" ] ; then 
-   /bin/unzip -l $file | {
+   /bin/unzip -l "./$file" | {
     while read Length Date Time Name; do
      if [ ! -z "`echo $Name | grep "\.[Nn][Ff][Oo]$"`" ]; then
       if [ ! $found = 1 ]; then
        found=1
        New_Name=`echo $Name | tr '/' '\n' | grep -v "^$" | tail -n 1 | tr '[:upper:]' '[:lower:]'`
-       /bin/unzip -Cqqp $file $Name > $New_Name
+       # [-] and ./ keep names starting with - from being read as options
+       case "$Name" in -*) Name="[-]${Name#-}" ;; esac
+       /bin/unzip -Cqqp "./$file" "$Name" > "./$New_Name"
        if [ ! "$copy_to_message" = "0" ]; then
         echo "" >> $name_message
         echo "content of $New_Name:" >> $name_message
         echo "" >> $name_message
-        cat $New_Name >> $name_message
+        cat "./$New_Name" >> $name_message
        fi
-       /bin/chmod 644 $New_Name
+       /bin/chmod 644 "./$New_Name"
        if [ -z `ls -1 2>/dev/null | grep "[Ff][Ii][Ll][Ee]_[Ii][Dd]\.[Dd][Ii][Zz]"` ]; then
-        /bin/unzip -Cqqp $file file_id.diz > file_id.diz
+        /bin/unzip -Cqqp "./$file" file_id.diz > file_id.diz
        fi
        if [ -e file_id.diz ]; then
         /bin/chmod 644 file_id.diz
