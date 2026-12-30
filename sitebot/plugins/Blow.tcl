@@ -930,6 +930,7 @@ namespace eval ::ngBot::plugin::Blow {
 			set data [read $handle]
 			close $handle
 			foreach line [split $data "\n"] {
+				set line [split $line]
 				switch -exact -- [lindex $line 0] {
 					"FLAGS" {set flags [lindex $line 1]}
 					"GROUP" {set group [lindex $line 1]}

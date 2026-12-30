@@ -386,13 +386,8 @@ namespace eval ::ngBot {
 
 	proc readlog {} {
 		variable ns
-		variable disable
 		variable loglist
 		variable lastread
-		variable msgtypes
-		variable variables
-		variable msgreplace
-		variable defaultsection
 		variable max_log_change
 
 		set lines ""
@@ -404,10 +399,12 @@ namespace eval ::ngBot {
 			}
 			## The regex pattern to use for the logfile
 			## - means "use next regex"
+			## "[^:]+" ties the match to the first timestamp. The rest of the line holds text
+			## users control (taglines, reasons, names), which could fake a second one.
 			switch -exact -- $logtype {
-				0 {set regex {^.+ \d+:\d+:\d+ \d{4} (\S+): (.+)}}
+				0 {set regex {^[^:]+ \d+:\d+:\d+ \d{4} (\S+): (.+)}}
 				1 -
-				2 {set regex {^.+ \d+:\d+:\d+ \d{4} \[(\d+)\s*\] (.+)}}
+				2 {set regex {^[^:]+ \d+:\d+:\d+ \d{4} \[(\d+)\s*\] (.+)}}
 				default {putlog "\[ngBot\] Error :: Internal error, unknown log type ($logtype)."; continue}
 			}
 			## Read the log data
@@ -434,72 +431,87 @@ namespace eval ::ngBot {
 			set lastread($logid) $logsize
 		}
 
+		## One bad line must not cost the announces of the lines after it.
 		foreach {type event line} $lines {
-			## Login and sysop log specific parsing.
-			if {$type == 1 && ![${ns}::parselogin $line event line]} {
-				putlog "\[ngBot\] Error :: Unknown login.log line: $line"
-				continue
-			} elseif {$type == 2 && ![${ns}::parsesysop $line event line]} {
-				set event "SYSOP"
-				set line [list $line]
+			if {[catch {${ns}::readlogline $type $event $line}]} {
+				putlog "\[ngBot\] Error :: Unhandled error, please report to developers. Skipped log line: $event: $line"
+				${ns}::cmd_error
 			}
-			${ns}::debug "Received event: $event (log: $type)."
+		}
+	}
 
-			## Check that the log line is a valid Tcl list.
-			if {[catch {llength $line} error]} {
-				putlog "\[ngBot\] Error :: Invalid log line (not a tcl list): $line"
-				continue
-			}
-			## Invite users to public and private channels.
-			if {[string equal $event "INVITE"]} {
-				foreach {nick user group flags} $line {break}
-				${ns}::inviteuser $nick $user $group $flags
-			}
-			if {[lsearch -exact $msgtypes(SECTION) $event] != -1} {
-				set path [lindex $line 0]
-				if {[${ns}::denycheck $path]} {continue}
-				set section [${ns}::getsectionname $path]
+	proc readlogline {type event line} {
+		variable ns
+		variable disable
+		variable msgtypes
+		variable variables
+		variable msgreplace
+		variable defaultsection
 
-				# Replace messages with custom messages
-				foreach name [lsort -integer [array names msgreplace]] {
-					set value [split $msgreplace($name) ":"]
-					if {[string equal $event [lindex $value 0]]} {
-						if {[string match -nocase [lindex $value 1] $path]} {
-							set newevent [lindex $value 2]
-						}
+		## Login and sysop log specific parsing.
+		if {$type == 1 && ![${ns}::parselogin $line event line]} {
+			putlog "\[ngBot\] Error :: Unknown login.log line: $line"
+			return
+		} elseif {$type == 2 && ![${ns}::parsesysop $line event line]} {
+			set event "SYSOP"
+			set line [list $line]
+		}
+		${ns}::debug "Received event: $event (log: $type)."
+
+		## Check that the log line is a valid Tcl list.
+		if {[catch {llength $line} error]} {
+			putlog "\[ngBot\] Error :: Invalid log line (not a tcl list): $line"
+			return
+		}
+		## Invite users to public and private channels.
+		if {[string equal $event "INVITE"]} {
+			foreach {nick user group flags} $line {break}
+			${ns}::inviteuser $nick $user $group $flags
+		}
+		if {[lsearch -exact $msgtypes(SECTION) $event] != -1} {
+			set path [lindex $line 0]
+			if {[${ns}::denycheck $path]} {return}
+			set section [${ns}::getsectionname $path]
+
+			# Replace messages with custom messages
+			foreach name [lsort -integer [array names msgreplace]] {
+				set value [split $msgreplace($name) ":"]
+				if {[string equal $event [lindex $value 0]]} {
+					if {[string match -nocase [lindex $value 1] $path]} {
+						set newevent [lindex $value 2]
 					}
 				}
-				if {[info exists newevent]} { set event $newevent; unset newevent }
-			} elseif {[lsearch -exact $msgtypes(DEFAULT) $event] != -1} {
-				set section $defaultsection
-			} else {
-				putlog "\[ngBot\] Error :: Undefined message type \"$event\", check \"msgtypes(SECTION)\" and \"msgtypes(DEFAULT)\" in the config."
-				continue
 			}
+			if {[info exists newevent]} { set event $newevent; unset newevent }
+		} elseif {[lsearch -exact $msgtypes(DEFAULT) $event] != -1} {
+			set section $defaultsection
+		} else {
+			putlog "\[ngBot\] Error :: Undefined message type \"$event\", check \"msgtypes(SECTION)\" and \"msgtypes(DEFAULT)\" in the config."
+			return
+		}
 
-			## If the event is disabled, skip the announce.
-			if {([info exists disable($event)] && $disable($event) == 1)} {
-				${ns}::debug "Announce skipped, \"$event\" is disabled."
-				continue
-			}
+		## If the event is disabled, skip the announce.
+		if {([info exists disable($event)] && $disable($event) == 1)} {
+			${ns}::debug "Announce skipped, \"$event\" is disabled."
+			return
+		}
 
-			## If a pre-event script returns false, skip the announce.
-			if {[${ns}::eventhandler precommand $event [list $section $line]]} {
-				if {![info exists variables($event)]} {
-					putlog "\[ngBot\] Error :: \"variables($event)\" not defined in the config, type becomes \"$defaultsection\"."
-					set event $defaultsection
-				}
-
-				if {![${ns}::eventcheck $section $event]} {
-					${ns}::sndall $event $section [${ns}::ng_format $event $section $line]
-				}
-			} else {
-				${ns}::debug "Default announce skipped, \"$event\" pre-command script returned false."
+		## If a pre-event script returns false, skip the announce.
+		if {[${ns}::eventhandler precommand $event [list $section $line]]} {
+			if {![info exists variables($event)]} {
+				putlog "\[ngBot\] Error :: \"variables($event)\" not defined in the config, type becomes \"$defaultsection\"."
+				set event $defaultsection
 			}
 
 			if {![${ns}::eventcheck $section $event]} {
-				${ns}::eventhandler postcommand $event [list $section $line]
+				${ns}::sndall $event $section [${ns}::ng_format $event $section $line]
 			}
+		} else {
+			${ns}::debug "Default announce skipped, \"$event\" pre-command script returned false."
+		}
+
+		if {![${ns}::eventcheck $section $event]} {
+			${ns}::eventhandler postcommand $event [list $section $line]
 		}
 	}
 
@@ -515,7 +527,7 @@ namespace eval ::ngBot {
 		} elseif {[regexp {^(.+@.+) \((.+)\): connection refused: .+$} $line result hostmask ip]} {
 			set event "IPNOTADDED"
 			set data [list $hostmask $ip]
-		} elseif {[regexp {^(.+): (.+@.+) \(([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|disabled)\): (.+)} $line result user hostmask ip error]} {
+		} elseif {[regexp {^(.+): (.+@.+) \(([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|[0-9a-fA-F:.]*:[0-9a-fA-F:.]*|disabled)\): (.+)} $line result user hostmask ip error]} {
 			switch -exact -- $error {
 				"Bad user@host."    {set event "BADHOSTMASK"}
 				"Banned user@host." {set event "BANNEDHOST"}
@@ -529,7 +541,8 @@ namespace eval ::ngBot {
 		} elseif {[regexp {^(\S+): user expired.$} $line result user]} {
 			set event "EXPIRED"
 			set data [list $user]
-		} elseif {![regexp {^(\S+): (.+)$} $line result event data]} {
+		} elseif {![regexp {^(\S+): (.+)$} $line result event data] || [string equal "INVITE" $event]} {
+			## INVITE only comes from glftpd.log; here it is a crafted user name.
 			return 0
 		}
 		return 1
@@ -1449,6 +1462,8 @@ namespace eval ::ngBot {
 		while {[regexp {(%c(\d)\{([^\{\}]+)\}|%b\{([^\{\}]+)\}|%u\{([^\{\}]+)\}|%T\{([^\{\}]+)\}|%U\{([^\{\}]+)\}|%L\{([^\{\}]+)\}|%([lrm])(\d{1,3})\{([^\{\}]+)\})} $targetString matchString dud padOp padLength padString]} {
 			# Check if any innermost %r/%l/%m are present.
 			while {[regexp {%([lrm])(\d{1,3})\{([^\{\}]+)\}} $targetString matchString padOp padLength padString]} {
+				## "08" is not a valid (octal) number to Tcl 8.
+				scan $padLength %d padLength
 				set tmpPadString $padString
 				regsub -all {\003\d\d} $tmpPadString {} tmpPadString
 				set tmpPadString [string map {\002 "" \003 "" \037 ""} $tmpPadString]

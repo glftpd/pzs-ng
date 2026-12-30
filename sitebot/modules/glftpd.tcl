@@ -214,7 +214,8 @@ namespace eval ::ngBot::module::glftpd {
 
 		foreach entry $nukees {
 			if {[lsearch -exact $hidenuke [lindex $entry 0]] == -1} {
-				set mb [format "%.1f" [expr [lindex $entry 1] / 1024]]
+				## Brace the expr: without it a "[command]" in the log line is executed.
+				set mb [format "%.1f" [expr {[lindex $entry 1] / 1024}]]
 				set nukee $announce(NUKEES)
 				set nukee [${np}::replacevar $nukee "%u_name" [lindex $entry 0]]
 				set nukee [${np}::replacevar $nukee "%size" $mb]
@@ -636,6 +637,8 @@ namespace eval ::ngBot::module::glftpd {
 		set count 0; set total 0.0
 
 		foreach line [split $raw "\n"] {
+			## A tagline with a quote or brace makes an invalid list.
+			if {[catch {llength $line}]} {continue}
 			if {[string equal "USER" [lindex $line 0]] && [string equal "ID" [lindex $line 4]]} {
 				set user  [lindex $line 2]
 				set group [lindex $line 3]
@@ -691,6 +694,7 @@ namespace eval ::ngBot::module::glftpd {
 		if {$disable(ALTWHO) != 1} {
 			set output "$theme(PREFIX)$announce(SPEEDERROR)"
 			foreach line [split [exec $binary(WHO) --raw $who_arg] "\n"] {
+				if {[catch {llength $line}]} {continue}
 				set action [lindex $line 4]
 				if {$action == "DN"} {
 					set output "$theme(PREFIX)$announce(SPEEDDN)"
@@ -762,6 +766,8 @@ namespace eval ::ngBot::module::glftpd {
 		set count 0; set total 0.0
 
 		foreach line [split $raw "\n"] {
+			## A tagline with a quote or brace makes an invalid list.
+			if {[catch {llength $line}]} {continue}
 			if {[string equal "USER" [lindex $line 0]] && [string equal $type [lindex $line 4]]} {
 				set uspeed [${np}::replacevar [lindex $line 5] "KB/s" ""]
 				set per [format "%.2f%%" [expr double($uspeed) * 100 / double($type_speed)]]
@@ -838,6 +844,7 @@ namespace eval ::ngBot::module::glftpd {
 			set data [read $handle]
 			close $handle
 			foreach line [split $data "\n"] {
+				set line [split $line]
 				switch -exact -- [lindex $line 0] {
 					"PRIVATE" {lappend groups [lindex $line 1]}
 					"GROUP" {lappend groups [lindex $line 1]}
@@ -904,7 +911,10 @@ namespace eval ::ngBot::module::glftpd {
 	}
 
 	proc invitechan {nick chan} {
-		if {![validchan $chan] || ![botonchan $chan]} {
+		if {![regexp {^[^\s,:]+$} $nick]} {
+			## "INVITE <nick> #other #chan" would invite to #other.
+			putlog "\[ngBot\] Error :: Unable to invite \"$nick\" to \"$chan\", invalid nick."
+		} elseif {![validchan $chan] || ![botonchan $chan]} {
 			putlog "\[ngBot\] Error :: Unable to invite \"$nick\" to \"$chan\", I'm not in the channel."
 			} elseif {![botisop $chan] && ![botishalfop $chan]} {
 			putlog "\[ngBot\] Error :: Unable to invite \"$nick\" to \"$chan\", I'm not opped."
@@ -940,6 +950,7 @@ namespace eval ::ngBot::module::glftpd {
 					set data [read $handle]
 					close $handle
 					foreach line [split $data "\n"] {
+						set line [split $line]
 						switch -exact -- [lindex $line 0] {
 							"FLAGS" {set flags [lindex $line 1]}
 							"GROUP" {set group [lindex $line 1]}

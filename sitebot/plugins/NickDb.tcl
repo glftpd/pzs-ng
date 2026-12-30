@@ -183,7 +183,8 @@ namespace eval ::ngBot::plugin::NickDb {
     #
     proc GetIrcUser {ftpUser} {
         ## Since the ftpUser column is unique, the query is simplier.
-        return [db eval {SELECT ircUser FROM UserNames WHERE ftpUser=$ftpUser}]
+        ## "db eval" returns a list; lindex gives back names such as "[foo]" unquoted.
+        return [lindex [db eval {SELECT ircUser FROM UserNames WHERE ftpUser=$ftpUser}] 0]
     }
 
     ####
@@ -194,6 +195,6 @@ namespace eval ::ngBot::plugin::NickDb {
     #
     proc GetFtpUser {ircUser} {
         ## IRC user names are case-insensitive.
-        return [db eval {SELECT ftpUser FROM UserNames WHERE StrCaseEq(ircUser,$ircUser) ORDER BY time DESC LIMIT 1}]
+        return [lindex [db eval {SELECT ftpUser FROM UserNames WHERE StrCaseEq(ircUser,$ircUser) ORDER BY time DESC LIMIT 1}] 0]
     }
 }

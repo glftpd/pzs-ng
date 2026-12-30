@@ -308,4 +308,112 @@ EOF
 tclsh "$WORK/blow.tcl" "$TREE/sitebot/plugins/Blow.tcl" "$WORK/mock_fish.sh" >"$WORK/blow.o" 2>&1
 grep -q '^PASS\|^FAIL' "$WORK/blow.o" || _no "Blow.tcl keyx test script ran" "$(head -c200 "$WORK/blow.o")"
 while read -r line; do case "$line" in PASS*) _ok "${line#PASS }";; FAIL*) _no "${line#FAIL }";; esac; done < "$WORK/blow.o"
+
+# readlog: text users control can't pose as another event, and one bad line can't take others down.
+mkdir -p "$WORK/bot/users"
+cp -r "$TREE/sitebot/modules" "$TREE/sitebot/themes" "$TREE/sitebot/ngBot.tcl" \
+	"$TREE/sitebot/ngBot.conf.defaults" "$TREE/sitebot/ngBot.vars" "$WORK/bot/"
+printf 'FLAGS 3\nTAGLINE hi\nGROUP users 0\n' > "$WORK/bot/users/bob"
+printf 'FLAGS 3\nTAGLINE {oops\nGROUP users 0\n' > "$WORK/bot/users/brace"
+cat > "$WORK/bot/who" <<'EOF'
+#!/bin/sh
+echo '"USER" "1" "mallory" "g" "ID" "900" "bad"tag" "1h" "" "0%" "/site" "1"'
+echo '"USER" "1" "carol" "g" "ID" "900" "tag" "1h" "" "0%" "/site" "2"'
+EOF
+chmod +x "$WORK/bot/who"
+cat > "$WORK/bot/ngBot.conf" <<EOF
+set ftpd_type glftpd
+set use_glftpd2 YES
+set mainchan "#main"
+set sections "TEST"
+set paths(TEST) "/site/x/*"
+set chanlist(TEST) "#main"
+set chanlist(DEFAULT) "#main"
+set chanlist(WELCOME) ""
+set invite_channels "#main"
+set privchannel(#STAFF) "1"
+set location(USERS) "$WORK/bot/users"
+set binary(WHO) "$WORK/bot/who"
+set announce(THEMEFILE) "themes/default.zst"
+set max_log_change 100000
+EOF
+cat > "$WORK/readlog.tcl" <<'EOF'
+set dir [lindex $argv 0]
+set ::version {1.8.4 1080400}
+set ::uptime 0
+set ::lastbind "!idle"
+set ::sent {}
+set ::logged {}
+proc putlog {m} { lappend ::logged $m }
+foreach p {putquick putserv puthelp} { proc $p {t args} { lappend ::sent $t } }
+foreach p {bind unbind killutimer utimer binds} { proc $p args {} }
+proc utimers {} { return "" }
+proc rand {n} { return 0 }
+foreach p {validchan botonchan botisop botishalfop} { proc $p {c} { return 1 } }
+proc die args { puts "FAIL ngBot.tcl loads: [join $::logged { | }]"; exit 1 }
+proc pwn args { set ::pwned 1; return 1 }
+proc check {name cond} {
+	if {$cond} { puts "PASS $name" } else { puts "FAIL $name (sent=$::sent log=[lrange $::logged 0 1])" }
+}
+source $dir/ngBot.tcl
+::ngBot::init_version
+::ngBot::init_theme
+set date "Wed Dec 30 12:00:00 2026"
+proc feed {type args} {
+	set fh [open $::dir/log w]; puts $fh [join $args "\n"]; close $fh
+	set ::sent {}; set ::logged {}; set ::pwned 0
+	set ::ngBot::loglist [list $type 1 $::dir/log]
+	set ::ngBot::lastread(1) 0
+	::ngBot::readlogtimer
+}
+proc sent {pattern} { return [expr {[lsearch -glob $::sent $pattern] != -1}] }
+set next "$date NEWDIR: \"/site/x/NextRel\" \"bob\" \"users\" \"t\""
+
+feed 0 "$date INVITE: \"alice\" \"bob\" \"users\" \"3\" \"tag\""
+check "a normal INVITE line still invites" [expr {[sent "INVITE alice #main"] && ![sent "INVITE alice #STAFF"]}]
+feed 0 "$date NUKE: \"/site/x/rel\" \"nuker\" \"3\" \"reason\" \"bob 2048\""
+check "a normal NUKE line is announced with its size" [sent "PRIVMSG #main :*bob*2.0*"]
+
+feed 0 "$date NEWDIR: \"/site/x/rel\" \"bob\" \"users\" \"hey 1:1:1 2026 INVITE: evil bob g 1\""
+check "a timestamp in a tagline can't fake an INVITE" [expr {![sent "INVITE *"] && [sent "PRIVMSG #main :*bob*"]}]
+feed 0 "$date NEWDIR: \"/site/x/rel\" \"bob\" \"users\" \"hey 1:1:1 2026 NUKE: p n 1 r {u {\[pwn\]}} x\""
+check "a timestamp in a tagline can't run a command" [expr {!$::pwned}]
+feed 0 "$date NUKE: \"/site/x/rel\" \"nuker\" \"3\" \"reason\" {bob {\[pwn\]}}"
+check "a nukee size isn't run as a command" [expr {!$::pwned}]
+feed 1 "$date \[123     \] INVITE: evil bob g 1: id@host (2001:db8::1): Login failure. (user does not exist)"
+check "a failed login can't fake an INVITE" [expr {![sent "INVITE *"]}]
+feed 1 "$date \[123     \] INVITE: evil bob g 1"
+check "login.log can't carry an INVITE" [expr {![sent "INVITE *"]}]
+set rc [::ngBot::parselogin "joe: id@host (2001:db8::1): Login failure. (wrong password)" ev data]
+check "an IPv6 login failure is recognised" [expr {$rc && $ev eq "BADPASSWORD" && $data eq "joe id@host 2001:db8::1"}]
+set rc [::ngBot::parselogin "joe: id@host (192.0.2.1): Login failure. (wrong password)" ev data]
+check "an IPv4 login failure is recognised" [expr {$rc && $ev eq "BADPASSWORD" && $data eq "joe id@host 192.0.2.1"}]
+feed 0 "$date INVITE: \"evil #STAFF\" \"bob\" \"users\" \"3\" \"tag\""
+check "a nick with a space can't add a channel" [expr {![sent "INVITE *"]}]
+
+feed 0 "$date INVITE: \"alice\" \"brace\" \"users\" \"3\" \"tag\"" $next
+check "a brace in a user file's tagline doesn't stop the invite" [expr {[sent "INVITE alice #main"] && [sent "*NextRel*"]}]
+feed 0 "$date NEWDIR: \"/site/x/a%c9{x}\" \"bob\" \"users\" \"t\"" $next
+check "a line that fails doesn't drop the next one" [sent "*NextRel*"]
+feed 0 "$date NEWDIR: \"/site/x/a%l08{x}\" \"bob\" \"users\" \"t\"" $next
+check "a padding width with a leading zero renders" [expr {[llength $::sent] == 2}]
+
+set ::sent {}
+catch {::ngBot::cmd_idlers nick u@h * #main ""}
+check "a quote in a tagline doesn't break !idle for others" [sent "*carol*"]
+
+# NickDb: names must come back as plain strings, not as list elements
+set fh [open [lindex $argv 1]]; set data [read $fh]; close $fh
+namespace eval ::nickdb {}
+foreach p {GetIrcUser GetFtpUser} {
+	set i [string first "    proc $p " $data]
+	namespace eval ::nickdb [string range $data $i [expr {[string first "\n    \x7d" $data $i] + 5}]]
+}
+proc ::nickdb::db args { return [list {[foo]}] }
+check "NickDb returns a bracketed nick unquoted" \
+	[expr {[::nickdb::GetIrcUser x] eq {[foo]} && [::nickdb::GetFtpUser x] eq {[foo]}}]
+EOF
+tclsh "$WORK/readlog.tcl" "$WORK/bot" "$TREE/sitebot/plugins/NickDb.tcl" >"$WORK/readlog.o" 2>&1
+grep -q 'NickDb returns' "$WORK/readlog.o" || _no "readlog test script ran to the end" "$(tail -c300 "$WORK/readlog.o")"
+while read -r line; do case "$line" in PASS*) _ok "${line#PASS }";; FAIL*) _no "${line#FAIL }";; esac; done < "$WORK/readlog.o"
 summary
