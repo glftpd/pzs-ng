@@ -977,10 +977,8 @@ subcomp(char *directory, char *basepath)
 	if ( k < 2 )
 		return 0;
 
-	if (basepath)
+	if (basepath)	/* optional: NULL only asks whether we are in a subdir */
 		bzero(basepath, k + 1);
-	else
-		return 0;
 
 	tpos = strrchr(directory, '/');
 	if (tpos)
@@ -1011,10 +1009,12 @@ subcomp(char *directory, char *basepath)
 			break;
 		if ((sublen <= dirlen) && (dirlen <= seeklen) && !strncasecmp(bstring, startpos, sublen)) {
 			d_log("subcomp: we are in a subdir.\n");
-			if (tpos)
-				strncpy(basepath, directory, tpos - directory);
-			else
-				strncpy(basepath, directory, k + 1);
+			if (basepath) {
+				if (tpos)
+					strncpy(basepath, directory, tpos - directory);
+				else
+					strncpy(basepath, directory, k + 1);
+			}
 			return 1;
 		}
 		startpos = endpos + 1;
@@ -1022,7 +1022,8 @@ subcomp(char *directory, char *basepath)
 			break;
 	} while (1);
 	d_log("subcomp: not in subdir.\n");
-	strncpy(basepath, directory, k + 1);
+	if (basepath)
+		strncpy(basepath, directory, k + 1);
 	return 0;
 }
 

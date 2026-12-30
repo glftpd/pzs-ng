@@ -49,9 +49,29 @@ rm -rf "$ASB"
 cp -a "$TREE" "$ASB"
 sed -i '/define[ \t]*audio_\(genre\|year\|artist\|group\)_sort[ \t]/d' "$ASB/zipscript/conf/zsconfig.h"
 printf '#define audio_genre_sort TRUE\n#define audio_year_sort TRUE\n#define audio_artist_sort TRUE\n#define audio_group_sort TRUE\n' >> "$ASB/zipscript/conf/zsconfig.h"
-if ( cd "$ASB/zipscript/src" && rm -f audiosort audiosort.o audiosort-bin.o && make -j"$(nproc)" audiosort ) >"$ASB/as.log" 2>&1; then
+if ( cd "$ASB/zipscript/src" && rm -f audiosort zipscript-c rescan audiosort.o audiosort-bin.o && make -j"$(nproc)" audiosort zipscript-c rescan ) >"$ASB/as.log" 2>&1; then
 	mkdir -p "$SITE/incoming/music.by.genre" "$SITE/incoming/music.by.year" \
 		"$SITE/incoming/music.by.artist" "$SITE/incoming/music.by.group"
+
+	# A CD1/ subdir must be sorted under its release, not as a release called "CD1"
+	for sorter in audiosort zipscript-c rescan; do
+		rel="Multi_Artist-Multi_Album-2010-$(echo "$sorter" | tr -d -)"
+		dcd="$(mkrel incoming/mp3 "$rel")/CD1"
+		mkdir -p "$dcd"
+		cp "$d/01-song.mp3" "$dcd/01-song.mp3"
+		printf '01-song.mp3 %s\n' "$(crc32hex "$dcd/01-song.mp3")" > "$dcd/00-a.sfv"
+		case $sorter in
+			audiosort) noasan "audiosort in CD1/ runs clean" "$ASB/zipscript/src/audiosort" "$dcd";;
+			zipscript-c) ( BIN="$ASB/zipscript/src"; upload "$dcd" 00-a.sfv; upload "$dcd" 01-song.mp3 ) >"$WORK/_cd" 2>&1;;
+			rescan) # non-glftpd builds take user, group, tagline, section and cwd first
+				if [ "$MODE" = cuftpd ]; then set -- tester testgrp tag DEFAULT "$dcd" --normal; else set --; fi
+				( cd "$dcd" && "$ASB/zipscript/src/rescan" "$@" ) >"$WORK/_cd" 2>&1;;
+		esac
+		link="$SITE/incoming/music.by.year/2010/$rel"
+		ok "[ -L '$link' ] && [ '$link/CD1' -ef '$dcd' ]" "$sorter in CD1/ links the release dir"
+		ok "[ ! -L '$SITE/incoming/music.by.year/2010/CD1' ]" "$sorter in CD1/ does not create a CD1 link"
+		rm -f "$SITE/incoming/music.by.year/2010/CD1"
+	done
 	noasan "audiosort with sorting enabled runs clean" "$ASB/zipscript/src/audiosort" "$d"
 	ok "[ -L '$SITE/incoming/music.by.genre/Rock/Sort_Artist-Sort_Album-2010-GRP' ]" "audiosort created genre symlink"
 	ok "[ -L '$SITE/incoming/music.by.year/2010/Sort_Artist-Sort_Album-2010-GRP' ]" "audiosort created year symlink"
