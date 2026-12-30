@@ -1,0 +1,216 @@
+name: Build and Test
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches-ignore:
+      - 'dependabot/**'
+    tags:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-suite:
+    name: Test Suite (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fluffer, glftpd, ss5, cuftpd]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            libssl-dev \
+            zip \
+            unzip \
+            tcl \
+            python3 \
+            util-linux \
+            valgrind \
+            file
+
+      - name: Enable unprivileged user namespaces for chroot tests
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          unshare -Urn --map-root-user true && echo "userns ok" || echo "userns unavailable"
+
+      - name: Run test suite (${{ matrix.mode }})
+        env:
+          MODES: ${{ matrix.mode }}
+          SLOW: "1"
+        run: |
+          set -o pipefail
+          WORKDIR="$RUNNER_TEMP/zs-${{ matrix.mode }}"
+          if ! bash tests/run.sh "$WORKDIR"; then
+            echo "=== BUILD LOGS ==="
+            for f in "$WORKDIR"/*/c.log "$WORKDIR"/*/b.log; do
+              if [ -f "$f" ]; then
+                echo "--- $f ---"
+                tail -n 120 "$f"
+              fi
+            done
+            echo "=== FAILED GROUP LOGS ==="
+            for r in "$WORKDIR"/results/*; do
+              if [ -f "$r" ] && ! grep -q '^[0-9]* 0 ' "$r"; then
+                name=$(basename "$r")
+                echo "--- $name ---"
+                cat "$r"
+                [ -f "$WORKDIR/logs/$name.log" ] && tail -n 120 "$WORKDIR/logs/$name.log"
+              fi
+            done
+            exit 1
+          fi
+
+  build-variants:
+    name: Build Variants & Install Matrix
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            libssl-dev \
+            libflac-dev \
+            file
+
+      - name: Verify configure variants, utils, and install targets
+        run: |
+          set -euo pipefail
+          REPO=$(pwd)
+          BASE="$RUNNER_TEMP/variants"
+          rm -rf "$BASE"
+          mkdir -p "$BASE"
+
+          check_build() {
+            local name=$1
+            shift
+            local dir="$BASE/$name"
+            echo "=== Variant: $name ($*) ==="
+            mkdir -p "$dir" "$dir/gl/bin" "$dir/gl/etc" "$dir/gl/ftp-data/logs" "$dir/gl/ftp-data/misc"
+            : > "$dir/gl/bin/glftpd"
+            chmod +x "$dir/gl/bin/glftpd"
+            ( cd "$REPO" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - ) | tar xf - -C "$dir"
+            (
+              cd "$dir"
+              ./configure --with-install-path="$dir/gl" "$@" > c.log 2>&1
+              make -j"$(nproc)" > b.log 2>&1
+            ) || {
+              echo "FAILED variant: $name"
+              echo "--- c.log ---"; tail -n 80 "$dir/c.log" || true
+              echo "--- b.log ---"; tail -n 120 "$dir/b.log" || true
+              return 1
+            }
+            local w
+            w=$(grep -c 'warning:' "$dir/b.log" || true)
+            echo "ok ($w warnings)"
+            rm -rf "$dir"
+          }
+
+          # glftpd version struct layouts
+          check_build gl132    --disable-fluffer --enable-gl132 --disable-flac
+          check_build gl200    --disable-fluffer --enable-gl200 --disable-flac
+          check_build gl201    --disable-fluffer --enable-gl201 --disable-flac
+          check_build gl201-64 --disable-fluffer --enable-gl201-64 --disable-flac
+          check_build gl202-32 --disable-fluffer --enable-gl202-32 --disable-flac
+
+          # Feature flag combinations
+          check_build format   --disable-fluffer --enable-gl202-64 --enable-format --disable-flac
+          check_build noaltwho --disable-fluffer --enable-gl202-64 --disable-altwho --disable-flac
+          check_build gl-ss5   --disable-fluffer --enable-gl202-64 --enable-ss5 --disable-flac
+          check_build flac     --disable-fluffer --enable-gl202-64 --enable-flac
+
+          # Verify utils and make install for glftpd mode
+          echo "=== Variant: glftpd install + utils ==="
+          dir="$BASE/inst-glftpd"
+          mkdir -p "$dir" "$dir/gl/bin" "$dir/gl/ftp-data/logs" "$dir/gl/ftp-data/misc"
+          : > "$dir/gl/bin/glftpd"; chmod +x "$dir/gl/bin/glftpd"
+          : > "$dir/gl/ftp-data/logs/glftpd.log"
+          ( cd "$REPO" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - ) | tar xf - -C "$dir"
+          (
+            cd "$dir"
+            ./configure --with-install-path="$dir/gl" --disable-fluffer --enable-gl202-64 --disable-flac > c.log 2>&1
+            make -j"$(nproc)" > b.log 2>&1
+            make utils >> b.log 2>&1
+            make install >> b.log 2>&1
+          ) || {
+            echo "FAILED variant: glftpd install + utils"
+            echo "--- c.log ---"; tail -n 80 "$dir/c.log" || true
+            echo "--- b.log ---"; tail -n 120 "$dir/b.log" || true
+            exit 1
+          }
+          for bin in zipscript-c postdel postunnuke racestats cleanup datacleaner rescan audiosort ng-undupe ng-deldir ng-chown sitewho showlog dl_speedtest passchk; do
+            test -x "$dir/gl/bin/$bin" || { echo "Missing installed glftpd binary: $bin"; exit 1; }
+          done
+          for u in racedatatest sfvdatatest headdatatest; do
+            test -x "$dir/zipscript/utils/$u" || { echo "Missing util binary: $u"; exit 1; }
+          done
+          rm -rf "$dir"
+
+          # Verify auto-detection and make install for fluffer mode
+          echo "=== Variant: fluffer autodetect + install ==="
+          dir="$BASE/inst-fluffer"
+          mkdir -p "$dir" "$dir/gl/bin" "$dir/gl/etc"
+          : > "$dir/gl/etc/fluffer.conf"
+          ( cd "$REPO" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - ) | tar xf - -C "$dir"
+          (
+            cd "$dir"
+            ./configure --with-glpath="$dir/gl" --disable-flac > c.log 2>&1
+            grep -q "building for fluffer" c.log
+            make -j"$(nproc)" > b.log 2>&1
+            make install >> b.log 2>&1
+          ) || {
+            echo "FAILED variant: fluffer autodetect + install"
+            echo "--- c.log ---"; tail -n 80 "$dir/c.log" || true
+            echo "--- b.log ---"; tail -n 120 "$dir/b.log" || true
+            exit 1
+          }
+          for bin in zipscript-c postdel postunnuke racestats cleanup datacleaner rescan audiosort dl_speedtest passchk; do
+            test -x "$dir/gl/bin/$bin" || { echo "Missing installed fluffer binary: $bin"; exit 1; }
+          done
+          for absent in ng-undupe ng-deldir ng-chown sitewho showlog; do
+            test ! -e "$dir/gl/bin/$absent" || { echo "Unexpected binary in fluffer install: $absent"; exit 1; }
+          done
+          rm -rf "$dir"
+
+  notify-irc:
+    name: Notify IRC (#pzs-ng & #glftpd on EFnet)
+    needs: [test-suite, build-variants]
+    if: always() && github.event_name != 'pull_request' && github.repository == 'glftpd/pzs-ng'
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Send IRC notification
+        env:
+          IRC_CHANNEL: ${{ vars.IRC_CHANNEL || '#pzs-ng,#glftpd' }}
+          IRC_CHANNEL_KEY: ${{ secrets.IRC_CHANNEL_KEY }}
+          COMMIT_AUTHOR: ${{ github.actor }}
+          COMMIT_BRANCH: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          COMMIT_URL: ${{ github.event.head_commit.url }}
+          COMPARE_URL: ${{ github.event.compare }}
+          TESTS_STATUS: ${{ needs.test-suite.result }}
+          BUILDS_STATUS: ${{ needs.build-variants.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          chmod +x .github/scripts/notify_irc.py
+          python3 .github/scripts/notify_irc.py
