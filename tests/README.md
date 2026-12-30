@@ -82,6 +82,7 @@ Per-group output is in `WORKDIR/logs/<group>@<mode>.log`. The builds are in
 | 50 chroot | rescan `--chroot=` refuses a directory outside the zip/sfv allow-list (needs `unshare`) |
 | 60 sitebot | ngBot `themereplace()`: quotes, brackets and `$` in announce fields can't run Tcl or expand variables; backslashes, case markers and bold/underline render correctly |
 | 61 passchk | passchk against a glftpd passwd (correct/wrong password, hash unchanged), a line with too many fields, a cuftpd userfile |
+| 64 autoircflag | AutoIRCFlag gives flags only after a recent invite, whatever the host; nick changes, quits and expiry |
 | 70 valgrind | *(SLOW)* representative uploads (sfv, matching file, mp3/id3) through the **plain** build under valgrind memcheck — catches invalid reads/writes and uninitialised values ASan can miss |
 | 71 fuzz | *(SLOW)* AFL++ + ASan coverage-guided fuzzing of the parsers (sfv, diz, mp3, stats, passwd); runs once under fluffer since parsers are ftpd-mode-independent |
 

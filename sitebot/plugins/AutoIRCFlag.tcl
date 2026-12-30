@@ -8,6 +8,9 @@
 # Description:
 # - Based on Whois.tcl by Compieter & E-Liquid
 # - Will give a defined IRC flag to ppl depending on their flags
+# - Only acts on people who join shortly after an invite (!invite or
+#   SITE INVITE). The nick alone proves nothing, and the host can't be
+#   compared: vhosts and CHGHOST change it between the invite and the join.
 #
 # Installation:
 # 1. You need to have NickDb.tcl loaded.
@@ -46,7 +49,18 @@ namespace eval ::ngBot::plugin::AutoIRCFlag {
       o "1 A"
       v "3"
     }
+    ##
+    ## Seconds after an invite in which a join gets its flags. Someone who
+    ##  joins later needs a new invite.
+    ## 0 trusts any known nick at any time, as older versions did. That is
+    ##  NOT safe: whoever takes an op's nick and gets in is opped.
+    variable inviteTime 120
     ##################################################
+
+    variable scriptName [namespace current]::InviteEvent
+    ## invited(nick) = {time ftpUser}
+    variable invited
+    array set invited {}
 
     ####
     # AutoIRCFlag::Init
@@ -54,6 +68,10 @@ namespace eval ::ngBot::plugin::AutoIRCFlag {
     # Called on initialization; registers the event handler. Yeah, nothing fancy.
     #
     proc init {args} {
+        variable np
+        variable scriptName
+        variable ${np}::postcommand
+
         if {![namespace exists [namespace parent]::NickDb]} {
             putlog "\[ngBot\] AutoIRCFlag Error :: Unable to find NickDb plugin."
             return -code -1
@@ -63,6 +81,9 @@ namespace eval ::ngBot::plugin::AutoIRCFlag {
 
         ## Bind event callbacks.
         bind join -|- * [namespace current]::GiveIRCFlag
+        bind nick -|- * [namespace current]::NickChange
+        bind sign -|- * [namespace current]::Quit
+        lappend postcommand(INVITEUSER) $scriptName
     }
 
     ####
@@ -71,7 +92,83 @@ namespace eval ::ngBot::plugin::AutoIRCFlag {
     # Called on rehash; unregisters the event handler.
     #
     proc deinit {args} {
+        variable np
+        variable scriptName
+        variable ${np}::postcommand
+
+        if {[info exists postcommand(INVITEUSER)] && [set pos [lsearch -exact $postcommand(INVITEUSER) $scriptName]] != -1} {
+            set postcommand(INVITEUSER) [lreplace $postcommand(INVITEUSER) $pos $pos]
+        }
+
+        catch {unbind join -|- * [namespace current]::GiveIRCFlag}
+        catch {unbind nick -|- * [namespace current]::NickChange}
+        catch {unbind sign -|- * [namespace current]::Quit}
+
         namespace delete [namespace current]
+    }
+
+    ####
+    # AutoIRCFlag::InviteEvent
+    #
+    # Called by the sitebot on the "INVITEUSER" event; remembers who was
+    # invited, and for which FTP user.
+    #
+    proc InviteEvent {event ircUser ftpUser ftpGroup ftpFlags} {
+        variable invited
+        variable inviteTime
+
+        set now [clock seconds]
+        foreach {nick entry} [array get invited] {
+            if {$now - [lindex $entry 0] > $inviteTime} { unset invited($nick) }
+        }
+        set invited([string tolower $ircUser]) [list $now $ftpUser]
+        return 1
+    }
+
+    ####
+    # AutoIRCFlag::NickChange
+    #
+    # The invite belongs to the person, not to the nick they left behind.
+    #
+    proc NickChange {nick host handle channel newNick} {
+        variable invited
+
+        set nick [string tolower $nick]
+        ## Runs once per shared channel; only the first call finds the entry.
+        if {[info exists invited($nick)]} {
+            set entry $invited($nick)
+            unset invited($nick)
+            set invited([string tolower $newNick]) $entry
+        }
+        return
+    }
+
+    ####
+    # AutoIRCFlag::Quit
+    #
+    # Whoever takes the nick next was not invited.
+    #
+    proc Quit {nick host handle channel reason} {
+        variable invited
+        catch {unset invited([string tolower $nick])}
+        return
+    }
+
+    ####
+    # AutoIRCFlag::InvitedUser
+    #
+    # Returns the FTP user a nick was invited for, or an empty string if
+    # there was no invite in the last $inviteTime seconds.
+    #
+    proc InvitedUser {nick} {
+        variable invited
+        variable inviteTime
+
+        set nick [string tolower $nick]
+        if {![info exists invited($nick)]} { return "" }
+        foreach {time ftpUser} $invited($nick) {break}
+        if {[clock seconds] - $time > $inviteTime} { return "" }
+        return $ftpUser
     }
 
     ####
@@ -118,8 +215,13 @@ namespace eval ::ngBot::plugin::AutoIRCFlag {
         variable ns
         variable np
         variable perms
+        variable inviteTime
 
-        set ftpUser [${ns}::GetFtpUser $nick]
+        if {$inviteTime > 0} {
+            set ftpUser [${ns}::InvitedUser $nick]
+        } else {
+            set ftpUser [${ns}::GetFtpUser $nick]
+        }
         if {$ftpUser == ""} { return }
 
         if {[${ns}::GetInfo $ftpUser group flags]} {
