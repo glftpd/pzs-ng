@@ -891,6 +891,12 @@ namespace eval ::ngBot::module::glftpd {
 		variable ${np}::invite_channels
 		variable ${np}::invite_channels_rights
 
+		## SITE DELUSER only adds flag 6, so rights such as "1" or "=STAFF" still match.
+		if {[${ns}::flagcheck $flags "6"]} {
+			putlog "\[ngBot\] Error :: Not inviting \"$nick\", \"$user\" is deleted."
+			return
+		}
+
 		if {![${np}::eventhandler precommand INVITEUSER [list $nick $user $group $flags]]} {return}
 
 		## Invite the user to the defined channels.
@@ -960,8 +966,13 @@ namespace eval ::ngBot::module::glftpd {
 					putlog "\[ngBot\] Error :: Unable to open user file for \"$user\" ($error)."
 				}
 
-				${ns}::inviteuser $nick $user $group $flags
-
+				if {[${ns}::flagcheck $flags "6"]} {
+					## Deleted, but the password works until the purge.
+					set bad 1
+					set output "$theme(PREFIX)$announce(BADMSGINVITE)"
+				} else {
+					${ns}::inviteuser $nick $user $group $flags
+				}
 			} else {
 				set bad 1
 				set output "$theme(PREFIX)$announce(BADMSGINVITE)"

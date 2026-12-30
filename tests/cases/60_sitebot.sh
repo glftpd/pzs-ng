@@ -315,6 +315,10 @@ cp -r "$TREE/sitebot/modules" "$TREE/sitebot/themes" "$TREE/sitebot/ngBot.tcl" \
 	"$TREE/sitebot/ngBot.conf.defaults" "$TREE/sitebot/ngBot.vars" "$WORK/bot/"
 printf 'FLAGS 3\nTAGLINE hi\nGROUP users 0\n' > "$WORK/bot/users/bob"
 printf 'FLAGS 3\nTAGLINE {oops\nGROUP users 0\n' > "$WORK/bot/users/brace"
+printf 'FLAGS 13\nGROUP STAFF 0\n' > "$WORK/bot/users/boss"
+printf 'FLAGS 136\nGROUP STAFF 0\n' > "$WORK/bot/users/gone"
+printf '#!/bin/sh\n[ "$2" = pw ] && echo MATCH || echo NOMATCH\n' > "$WORK/bot/passchk"
+chmod +x "$WORK/bot/passchk"
 cat > "$WORK/bot/who" <<'EOF'
 #!/bin/sh
 echo '"USER" "1" "mallory" "g" "ID" "900" "bad"tag" "1h" "" "0%" "/site" "1"'
@@ -334,6 +338,7 @@ set invite_channels "#main"
 set privchannel(#STAFF) "1"
 set location(USERS) "$WORK/bot/users"
 set binary(WHO) "$WORK/bot/who"
+set binary(PASSCHK) "$WORK/bot/passchk"
 set announce(THEMEFILE) "themes/default.zst"
 set max_log_change 100000
 EOF
@@ -390,6 +395,14 @@ set rc [::ngBot::parselogin "joe: id@host (192.0.2.1): Login failure. (wrong pas
 check "an IPv4 login failure is recognised" [expr {$rc && $ev eq "BADPASSWORD" && $data eq "joe id@host 192.0.2.1"}]
 feed 0 "$date INVITE: \"evil #STAFF\" \"bob\" \"users\" \"3\" \"tag\""
 check "a nick with a space can't add a channel" [expr {![sent "INVITE *"]}]
+
+proc msginvite {argv} { set ::sent {}; set ::logged {}; ::ngBot::module::glftpd::cmd_invite nick u@h * $argv }
+msginvite "boss pw"
+check "!invite lets a siteop into a private channel" [expr {[sent "INVITE nick #main"] && [sent "INVITE nick #STAFF"]}]
+msginvite "gone pw"
+check "!invite refuses a deleted siteop everywhere" [expr {![sent "INVITE *"]}]
+feed 0 "$date INVITE: \"nick\" \"gone\" \"STAFF\" \"136\" \"tag\""
+check "SITE INVITE refuses a deleted siteop everywhere" [expr {![sent "INVITE *"]}]
 
 feed 0 "$date INVITE: \"alice\" \"brace\" \"users\" \"3\" \"tag\"" $next
 check "a brace in a user file's tagline doesn't stop the invite" [expr {[sent "INVITE alice #main"] && [sent "*NextRel*"]}]
