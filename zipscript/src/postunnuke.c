@@ -288,10 +288,7 @@ main(int argc, char *argv[])
 
 				_err_file_banned(g.v.file.name, &g.v);
 				if (!fileexists("file_id.diz")) {
-					char uzfn[NAME_MAX + 3]; snprintf(uzfn, sizeof(uzfn), "./%s", g.v.file.name);
-					char *unzip_diz_args[] = { unzip_bin, "-qqjnCLL", uzfn, "file_id.diz", NULL };
-
-					if (execute_argv(unzip_diz_args) != 0) {
+					if (extract_diz(g.v.file.name) != 0) {
 						d_log("ng-post_unnuke: No file_id.diz found (#%d): %s\n", errno, strerror(errno));
 					} else {
 						char *fdiz = findfile(dir, "file_id.diz.bad");

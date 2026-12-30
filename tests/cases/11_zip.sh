@@ -23,4 +23,16 @@ ok "[ \"\$(cat '$d/foo.crc')\" = victim ]" "member name not parsed as a zip opti
 echo "not a zip" > "$d/zr2.zip"
 upload "$d" zr2.zip >"$WORK/o2" 2>&1; rc=$?
 ok "[ $rc -ne 0 ]" "corrupt zip rejected"
+
+# symlinks inside a zip must not be extracted as file_id.diz or *.nfo
+dsym=$(mkrel incoming/0day Zip.Symlink-GRP)
+echo "secret" > "$WORK/zip_secret.txt"; chmod 0600 "$WORK/zip_secret.txt"
+src2=$(mktemp -d -p "$WORK")
+( cd "$src2" && ln -s "$WORK/zip_secret.txt" file_id.diz && ln -s "$WORK/zip_secret.txt" evil.nfo \
+  && echo ok > good.txt && zip -q --symlinks "$dsym/sym.zip" file_id.diz evil.nfo good.txt )
+upload "$dsym" sym.zip >"$WORK/o3" 2>&1; rc=$?
+ok "[ $rc -eq 0 ]" "zip containing symlinks processed cleanly"
+ok "[ ! -e '$dsym/file_id.diz' ] && [ ! -L '$dsym/file_id.diz' ]" "symlink file_id.diz not left in release dir"
+ok "[ ! -e '$dsym/evil.nfo' ] && [ ! -L '$dsym/evil.nfo' ]" "symlink evil.nfo not left in release dir"
+ok "[ \"\$(stat -c '%a' '$WORK/zip_secret.txt')\" = 600 ]" "symlink target permissions untouched"
 summary

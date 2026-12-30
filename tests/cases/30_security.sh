@@ -33,4 +33,17 @@ if ZS_SRC="${ZS_SRC/ complete/}" link_harness "$TESTDIR/fixtures/h_complete.c" "
 	mkdir -p "$WORK/cpl"
 	noasan "complete(): 508-byte toplist entry does not overflow topbuf" sh -c "cd '$WORK/cpl' && '$WORK/h_complete'"
 fi
+
+# check_zipfile()/extract_diz(): symlinks inside zips must not be moved into the release
+cat > "$WORK/bin/fake_diz_unzip" <<'EOF'
+#!/bin/sh
+ln -s victim.txt file_id.diz
+exit 0
+EOF
+chmod +x "$WORK/bin/fake_diz_unzip"
+if link_harness "$TESTDIR/fixtures/h_zipfile.c" "$WORK/h_zipfile" "-Dunzip_bin=\"$WORK/bin/fake_diz_unzip\"" -Dextract_nfo=TRUE; then
+	rm -rf "$WORK/zsym"; mkdir -p "$WORK/zsym"
+	noasan "check_zipfile()/extract_diz(): symlinks in zips are not extracted or chmod'd" \
+		sh -c "cd '$WORK/zsym' && '$WORK/h_zipfile'"
+fi
 summary

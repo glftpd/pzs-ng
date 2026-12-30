@@ -65,6 +65,7 @@ extern int update_lock(struct VARS *, unsigned int, unsigned int);
 extern short match_file(char *,	char *);
 extern int check_rarfile(const char *);
 extern int check_zipfile(const char *, const char *, int);
+extern int extract_diz(const char *);
 extern void removedir(const char *);
 extern void create_dirlist(const char *, char *, const int);
 extern int filebanned_match(const char *);

@@ -1424,6 +1424,24 @@ check_rarfile(const char *filename)
 }
 
 
+int
+extract_diz(const char *zipfile)
+{
+	char		uzfn[NAME_MAX + 3];
+	char		*unzip_diz_args[] = { unzip_bin, "-qqjnCLL", uzfn, "file_id.diz", NULL };
+	struct stat	st;
+	int		rc;
+
+	snprintf(uzfn, sizeof(uzfn), "./%s", zipfile);
+	rc = execute_argv(unzip_diz_args);
+	if (lstat("file_id.diz", &st) == 0 && !S_ISREG(st.st_mode)) {
+		d_log("extract_diz: refusing non-regular file_id.diz extracted from %s\n", zipfile);
+		unlink("file_id.diz");
+		return -1;
+	}
+	return rc;
+}
+
 /*
  * check_zipfile - check rarfile for pw protection and strips zip for banned files, and extracts .nfo
  * psxc r2126 (v1)
@@ -1433,10 +1451,12 @@ check_zipfile(const char *dirname, const char *zipfile, int do_nfo)
 {
 	int             ret = 0;
 	char            path_buf[PATH_MAX];
+	struct stat     linfo;
+	int             is_reg;
 #if (extract_nfo)
 	char            nfo_buf[NAME_MAX];
+	int             have_nfo = 0;
 	time_t          t = 0;
-	struct stat     filestat;
 	char           *ext;
 #endif
 	DIR            *dir;
@@ -1445,16 +1465,24 @@ check_zipfile(const char *dirname, const char *zipfile, int do_nfo)
 	if (!(dir = opendir(dirname)))
 		return 0;
 	while ((dp = readdir(dir))) {
-		sprintf(path_buf, "%s/%s", dirname, dp->d_name);
+		if (!strcmp(dp->d_name, ".") || !strcmp(dp->d_name, ".."))
+			continue;
+		safe_snprintf(path_buf, sizeof(path_buf), "%s/%s", dirname, dp->d_name);
+		is_reg = (lstat(path_buf, &linfo) == 0 && S_ISREG(linfo.st_mode));
 #if (test_for_password)
-		if (!ret)
+		if (!ret && is_reg)
 			ret = check_rarfile(path_buf);
 #endif
-		if (!strncasecmp("file_id.diz", dp->d_name, 11)) {  	// make lowercase
-			sprintf(path_buf, "%s/%s", dirname, dp->d_name);
-			rename(path_buf, "file_id.diz");
-			if (chmod("file_id.diz", 0644))
-				d_log("check_zipfile: Failed to chmod %s: %s\n", "file_id.diz", strerror(errno));
+		if (!strcasecmp("file_id.diz", dp->d_name)) {  	// make lowercase
+			if (!is_reg) {
+				d_log("check_zipfile: skipping non-regular %s\n", dp->d_name);
+				continue;
+			}
+			if (rename(path_buf, "file_id.diz") == 0) {
+				if (chmod("file_id.diz", 0644))
+					d_log("check_zipfile: Failed to chmod %s: %s\n", "file_id.diz", strerror(errno));
+			} else
+				d_log("check_zipfile: Failed to move %s: %s\n", path_buf, strerror(errno));
 			continue;
 		}
 #if (zip_clean)
@@ -1472,35 +1500,41 @@ check_zipfile(const char *dirname, const char *zipfile, int do_nfo)
 		}
 #endif
 #if (extract_nfo)
+		if (!is_reg)
+			continue;
 		ext = find_last_of(dp->d_name, ".");
 		if (*ext == '.')
 			ext++;
 		if (strcomp("nfo", ext)) {
-			stat(path_buf, &filestat);
-			if ((t && filestat.st_ctime < t) || !t) {
+			if (!have_nfo || linfo.st_ctime < t) {
 				strlcpy(nfo_buf, dp->d_name, NAME_MAX);
-				t = filestat.st_ctime;
+				t = linfo.st_ctime;
+				have_nfo = 1;
 				continue;
 			}
 		}
 #endif
 	}
 #if (extract_nfo)
-	if (t) {
+	if (have_nfo) {
 		if (!do_nfo) {
-			sprintf(path_buf, "%s/%s", dirname, nfo_buf);
+			safe_snprintf(path_buf, sizeof(path_buf), "%s/%s", dirname, nfo_buf);
 			strtolower(nfo_buf);
-			rename(path_buf, nfo_buf);
-			if (chmod(nfo_buf, 0644))
-				d_log("check_zipfile: Failed to chmod %s: %s\n", nfo_buf, strerror(errno));
-			d_log("check_zipfile: nfo extracted - %s\n", nfo_buf);
+			if (rename(path_buf, nfo_buf) == 0) {
+				if (chmod(nfo_buf, 0644))
+					d_log("check_zipfile: Failed to chmod %s: %s\n", nfo_buf, strerror(errno));
+				d_log("check_zipfile: nfo extracted - %s\n", nfo_buf);
+			} else
+				d_log("check_zipfile: Failed to move %s: %s\n", path_buf, strerror(errno));
 		} else
 			d_log("check_zipfile: nfo NOT extracted - a nfo already exist in dir\n");
 	}
 #endif
 	rewinddir(dir);
 	while ((dp = readdir(dir))) {
-		sprintf(path_buf, "%s/%s", dirname, dp->d_name);
+		if (!strcmp(dp->d_name, ".") || !strcmp(dp->d_name, ".."))
+			continue;
+		safe_snprintf(path_buf, sizeof(path_buf), "%s/%s", dirname, dp->d_name);
 		unlink(path_buf);
 	}
 	closedir(dir);
@@ -1518,7 +1552,9 @@ void removedir(const char *dirname)
 		return;
 	rewinddir(dir);
 	while ((dp = readdir(dir))) {
-		sprintf(path_buf, "%s/%s", dirname, dp->d_name);
+		if (!strcmp(dp->d_name, ".") || !strcmp(dp->d_name, ".."))
+			continue;
+		safe_snprintf(path_buf, sizeof(path_buf), "%s/%s", dirname, dp->d_name);
 		unlink(path_buf);
 	}
 	closedir(dir);
