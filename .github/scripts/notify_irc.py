@@ -119,8 +119,8 @@ def build_messages() -> list:
         c_sha = (c.get("id") or "")[:7]
         c_msg = (c.get("message") or "").strip().split("\n")[0]
         c_auth = (
-            c.get("author", {}).get("username")
-            or c.get("author", {}).get("name")
+            c.get("author", {}).get("name")
+            or c.get("author", {}).get("username")
             or pusher
             or author
         )
