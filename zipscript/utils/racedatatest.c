@@ -23,8 +23,8 @@ int main(int argc, char **argv)
 	while ((fread(&rd, sizeof(RACEDATA), 1, f))) {
 		printf("File:   %s\n", rd.fname);
 		printf("CRC32:  %.8x\n", rd.crc32);
-		printf("Size:   %llu\n", rd.size);
-		printf("Time:   %i\n", (int)rd.start_time);
+		printf("Size:   %lld\n", (long long)rd.size);
+		printf("Time:   %lld.%06ld\n", (long long)rd.start_time.tv_sec, (long)rd.start_time.tv_usec);
 		printf("Status: %u\n", rd.status);
 		printf("Uname:  %s\n", rd.uname);
 		printf("Group:  %s\n\n", rd.group);

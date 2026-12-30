@@ -21,14 +21,18 @@ int main(int argc, char **argv)
 	}
 
 	
-	fread(&sd, sizeof(HEADDATA), 1, f);
-	printf("data version  : %d\n", sd.data_version);
-	printf("release type  : %d\n", sd.data_type);
-	printf("locked        : %d\n", sd.data_in_use);
-	printf("data inc.     : %d\n", sd.data_incrementor);
-	printf("queue         : %d/%d\n", sd.data_qcurrent, sd.data_queue);
-	printf("process pid   : %d\n", sd.data_pid);
-	printf("completed flag: %d\n", sd.data_completed);
+	if (fread(&sd, sizeof(HEADDATA), 1, f) != 1) {
+		fprintf(stderr, "Failed to read HEADDATA from %s\n", argv[1]);
+		fclose(f);
+		return EXIT_FAILURE;
+	}
+	printf("data version  : %u\n", sd.data_version);
+	printf("release type  : %u\n", sd.data_type);
+	printf("locked        : %u\n", sd.data_in_use);
+	printf("data inc.     : %u\n", sd.data_incrementor);
+	printf("queue         : %u/%u\n", sd.data_qcurrent, sd.data_queue);
+	printf("process pid   : %u\n", sd.data_pid);
+	printf("completed flag: %u\n", sd.data_completed);
 
 	fclose(f);
 
