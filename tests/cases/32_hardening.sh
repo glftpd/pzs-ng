@@ -29,4 +29,11 @@ if [ "$MODE" = cuftpd ]; then
 	d=$(mkrel test Noslash-GRP)
 	noasan "zipscript-c: a path without '/' does not crash the path split" sh -c "cd '$d' && '$BIN/zipscript-c' nosuchfile.r00 00000000 u1 g1 tag 1000 DEFAULT"
 fi
+
+# check_rarfile(): RAR4 (-p/-hp) and RAR5 (-p/-hp) password detection without uninitialized reads
+if link_harness "$TESTDIR/fixtures/h_rarfile.c" "$WORK/h_rarfile"; then
+	rm -rf "$WORK/rarf"; mkdir -p "$WORK/rarf"
+	noasan "check_rarfile(): detects RAR4/RAR5 file and header encryption safely" \
+		sh -c "cd '$WORK/rarf' && '$WORK/h_rarfile'"
+fi
 summary

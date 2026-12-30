@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <fnmatch.h>
 
 #include "race-file.h"
@@ -1332,95 +1333,242 @@ match_file(char *rname, char *f)
 	return n;
 }
 
-/*
- * check_rarfile - check for password protected rarfiles
- * psxc r2126 (v1)
- */
+static int
+read_exact(int fd, uint8_t *buf, size_t len)
+{
+	size_t off = 0;
 
+	while (off < len) {
+		ssize_t n = read(fd, buf + off, len - off);
+
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			return -1;
+		}
+		if (n == 0)
+			return 0;
+		off += (size_t)n;
+	}
+	return 1;
+}
+
+static uint16_t
+read_le16(const uint8_t *p)
+{
+	return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t
+read_le32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int
+read_vint_fd(int fd, uint64_t *out, size_t *consumed)
+{
+	uint64_t val = 0;
+	unsigned int shift = 0;
+	size_t count = 0;
+
+	while (count < 10) {
+		uint8_t b = 0;
+
+		if (read_exact(fd, &b, 1) != 1)
+			return 0;
+		count++;
+		if (count == 10 && (b & 0xFE))
+			return 0;
+		val |= (uint64_t)(b & 0x7F) << shift;
+		if (!(b & 0x80)) {
+			*out = val;
+			if (consumed)
+				*consumed = count;
+			return 1;
+		}
+		shift += 7;
+	}
+	return 0;
+}
+
+static int
+check_rar4(int fd, uint64_t fsize)
+{
+	uint64_t off = 7;
+	int blocks;
+
+	for (blocks = 0; blocks < 1024 && off + 7 <= fsize; blocks++) {
+		uint8_t hdr[7];
+		uint8_t head_type;
+		uint16_t head_flags, head_size;
+		uint64_t add_size = 0;
+
+		if (lseek(fd, (off_t)off, SEEK_SET) == (off_t)-1)
+			return 0;
+		if (read_exact(fd, hdr, sizeof(hdr)) != 1)
+			return 0;
+		head_type = hdr[2];
+		head_flags = read_le16(hdr + 3);
+		head_size = read_le16(hdr + 5);
+		if (head_size < 7 || head_size > fsize - off)
+			return 0;
+
+		if (head_type == 0x73 && (head_flags & 0x0080))
+			return 1;	/* MHD_PASSWORD: encrypted archive headers */
+		if (head_type == 0x74 && (head_flags & 0x0004))
+			return 1;	/* LHD_PASSWORD: encrypted file */
+		if (head_type == 0x7B)
+			return 0;	/* ENDARC_HEAD */
+
+		if ((head_flags & 0x8000) || head_type == 0x74) {
+			uint8_t addbuf[4];
+
+			if (head_size < 11)
+				return 0;
+			if (read_exact(fd, addbuf, sizeof(addbuf)) != 1)
+				return 0;
+			add_size = read_le32(addbuf);
+			if (head_type == 0x74 && (head_flags & 0x0100)) {
+				uint8_t hibuf[4];
+
+				if (head_size < 36)
+					return 0;
+				if (lseek(fd, (off_t)(off + 32), SEEK_SET) == (off_t)-1)
+					return 0;
+				if (read_exact(fd, hibuf, sizeof(hibuf)) != 1)
+					return 0;
+				add_size |= (uint64_t)read_le32(hibuf) << 32;
+			}
+		}
+
+		if (add_size > fsize - off - head_size)
+			return 0;
+		off += (uint64_t)head_size + add_size;
+	}
+	return 0;
+}
+
+static int
+check_rar5(int fd, uint64_t fsize)
+{
+	uint64_t off = 8;
+	int blocks;
+
+	for (blocks = 0; blocks < 1024 && off + 6 <= fsize; blocks++) {
+		uint8_t crcbuf[4];
+		uint64_t header_size = 0, head_type = 0, head_flags = 0;
+		uint64_t extra_size = 0, data_size = 0;
+		uint64_t body_start, body_end, cur;
+		size_t sz_len = 0, n1 = 0, n2 = 0, ne = 0, nd = 0;
+
+		if (lseek(fd, (off_t)off, SEEK_SET) == (off_t)-1)
+			return 0;
+		if (read_exact(fd, crcbuf, sizeof(crcbuf)) != 1)
+			return 0;
+		if (!read_vint_fd(fd, &header_size, &sz_len))
+			return 0;
+		if (header_size == 0 || header_size > 2U * 1024U * 1024U)
+			return 0;
+
+		body_start = off + 4 + sz_len;
+		if (body_start > fsize || header_size > fsize - body_start)
+			return 0;
+		body_end = body_start + header_size;
+
+		if (!read_vint_fd(fd, &head_type, &n1))
+			return 0;
+		if (head_type == 4)
+			return 1;	/* HEAD_CRYPT: encrypted archive headers */
+		if (head_type == 5)
+			return 0;	/* HEAD_ENDARC */
+
+		if (!read_vint_fd(fd, &head_flags, &n2))
+			return 0;
+		cur = body_start + n1 + n2;
+		if (head_flags & 0x0001) {
+			if (!read_vint_fd(fd, &extra_size, &ne))
+				return 0;
+			cur += ne;
+		}
+		if (head_flags & 0x0002) {
+			if (!read_vint_fd(fd, &data_size, &nd))
+				return 0;
+			cur += nd;
+		}
+		if (cur > body_end)
+			return 0;
+
+		if (head_type == 2 && (head_flags & 0x0001) && extra_size > 0) {
+			uint64_t epos;
+
+			if (extra_size > body_end - cur)
+				return 0;
+			epos = body_end - extra_size;
+			while (epos < body_end) {
+				uint64_t rec_size = 0, rec_type = 0, rec_start;
+				size_t rsz_len = 0, rt_len = 0;
+
+				if (lseek(fd, (off_t)epos, SEEK_SET) == (off_t)-1)
+					return 0;
+				if (!read_vint_fd(fd, &rec_size, &rsz_len) || rec_size == 0)
+					break;
+				rec_start = epos + rsz_len;
+				if (rec_start > body_end || rec_size > body_end - rec_start)
+					break;
+				if (!read_vint_fd(fd, &rec_type, &rt_len) || rt_len > rec_size)
+					break;
+				if (rec_type == 0x01)
+					return 1;	/* FHEXTRA_CRYPT: encrypted file */
+				epos = rec_start + rec_size;
+			}
+		}
+
+		if (data_size > fsize - body_end)
+			return 0;
+		off = body_end + data_size;
+	}
+	return 0;
+}
+
+/*
+ * check_rarfile - check for password protected rarfiles (RAR4 and RAR5)
+ */
 int
 check_rarfile(const char *filename)
 {
-	int             fd;
-	short           HEAD_CRC;
-	char            HEAD_TYPE;
-	short           HEAD_FLAGS;
-	short           HEAD_SIZE;
-	long            ADD_SIZE;
-	long            block_size;
+	static const uint8_t rar4_sig[7] = { 0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00 };
+	static const uint8_t rar5_sig[8] = { 0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00 };
+	int fd, pw = 0;
+	struct stat st;
+	uint8_t sig[8];
 
 	if ((fd = open(filename, O_RDONLY)) == -1) {
 		d_log("check_rarfile: Failed to open file (%s): %s\n", filename, strerror(errno));
 		return 0;
 	}
-	if (read(fd, &HEAD_CRC, 2) == -1) {
-		d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-	}
-	if (read(fd, &HEAD_TYPE, 1) == -1) {
-		d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-	}
-	if (read(fd, &HEAD_FLAGS, 2) == -1) {
-		d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-	}
-	if (read(fd, &HEAD_SIZE, 2) == -1) {
-		d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-	}
-	if (!(HEAD_CRC == 0x6152 && HEAD_TYPE == 0x72 && HEAD_FLAGS == 0x1a21 && HEAD_SIZE == 0x0007)) {
+	if (fstat(fd, &st) == -1 || !S_ISREG(st.st_mode) || st.st_size < 7) {
 		close(fd);
-		return 0;       /* Not a rar file */
+		return 0;
 	}
-	if (HEAD_FLAGS & 0x8000) {
-		if (read(fd, &ADD_SIZE, 4) == -1) {
-			d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-		}
-		block_size = HEAD_SIZE + ADD_SIZE;
-		lseek(fd, block_size - 11 + 2, SEEK_CUR);
+	if (read_exact(fd, sig, 7) != 1) {
+		close(fd);
+		return 0;
+	}
+	if (!memcmp(sig, rar4_sig, sizeof(rar4_sig))) {
+		pw = check_rar4(fd, (uint64_t)st.st_size);
+	} else if (st.st_size >= 8 && !memcmp(sig, rar5_sig, 7) &&
+	           read_exact(fd, sig + 7, 1) == 1 && sig[7] == rar5_sig[7]) {
+		pw = check_rar5(fd, (uint64_t)st.st_size);
 	} else {
-		block_size = HEAD_SIZE;
-		lseek(fd, block_size - 7 + 2, SEEK_CUR);
-	}
-	if (read(fd, &HEAD_TYPE, 1) == -1) {
-		d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-	}
-	if (read(fd, &HEAD_FLAGS, 2) == -1) {
-		d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-	}
-	if (read(fd, &HEAD_SIZE, 2) == -1) {
-		d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-	}
-	if (HEAD_TYPE != 0x73) {
 		close(fd);
-		d_log("check_rarfile: Broken file? File has wrong header\n");
-		return 0;       /* wrong header - broken(?) */
+		return 0;	/* Not a rar file */
 	}
-	if (HEAD_FLAGS & 0x02) {
-		if (read(fd, &ADD_SIZE, 4) == -1) {
-			d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-		}
-		block_size = HEAD_SIZE + ADD_SIZE;
-		lseek(fd, block_size - 11 + 2, SEEK_CUR);
-	} else {
-		block_size = HEAD_SIZE;
-		lseek(fd, block_size - 7 + 2, SEEK_CUR);
-	}
-	if (read(fd, &HEAD_TYPE, 1) == -1) {
-		d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-	}
-	if (read(fd, &HEAD_FLAGS, 2) == -1) {
-		d_log("check_rarfile: read() failed: %s\n", strerror(errno));
-	}
-	if (HEAD_TYPE != 0x74) {
-		close(fd);
-		d_log("check_rarfile: Broken file? File has wrong header\n");
-		return 0;       /* wrong header - broken(?) */
-	}
-	if (HEAD_FLAGS & 0x04) {
-		close(fd);
-		d_log("check_rarfile: %s have pw protection\n", filename);
-		return 1;
-	}
-	d_log("check_rarfile: %s do not have pw protection\n", filename);
+
+	d_log("check_rarfile: %s %s pw protection\n", filename, pw ? "has" : "does not have");
 	close(fd);
-	return 0;
+	return pw;
 }
 
 
