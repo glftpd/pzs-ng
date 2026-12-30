@@ -43,4 +43,13 @@ noasan "zipscript-c accepts a 5 GiB file" run_zs big.r00 "$d3" 12345678
 ok "grep 'Large.File-GRP' '$LOGF' | grep -q '1h27m22'" "5 GiB at 1000 KB/s records 5242s duration (not truncated 1048s)"
 rm -f "$d3/big.r00"
 
+# sfv parsing: repeated names count once, files already there (also with another case
+# or separator) get no -missing marker, and the names keep their order
+d4=$(mkrel test Names.Release-GRP)
+: > "$d4/Some_File.r00"
+printf '%s 12345678\r\n' b.r01 some.file.r00 a.r02 B.R01 b.r01 c.r03 a.r02 > "$d4/release.sfv"
+run_zs release.sfv "$d4" 0 >/dev/null 2>&1
+ok "[ \"\$(grep -aoE '(some.file|[a-c])\.r0[0-3]' '$STORAGE$d4/sfvdata' | tr '\n' ' ')\" = 'b.r01 some.file.r00 a.r02 c.r03 ' ]" "repeated sfv names are stored once, in order"
+ok "[ \"\$(cd '$d4' && ls | grep -- '-missing' | tr '\n' ' ')\" = 'a.r02-missing b.r01-missing c.r03-missing ' ]" "only absent files get a -missing marker"
+
 summary

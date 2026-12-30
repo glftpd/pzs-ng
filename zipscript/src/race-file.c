@@ -400,6 +400,137 @@ testfiles(struct LOCATIONS *locations, struct VARS *raceI, int rstatus)
 	d_log("testfiles: finished checking\n");
 }
 
+#if ( sfv_dupecheck == TRUE || create_missing_files == TRUE )
+/*
+ * Open-addressed string set for copysfv(), so it does not have to reread
+ * sfvdata or rescan the directory for every line.
+ */
+struct nameset {
+	char		**slots;
+	size_t		cap;
+	size_t		len;
+};
+
+static uint32_t
+name_hash(const char *s)
+{
+	uint32_t	h = 2166136261u;
+
+	for (; *s; s++) {
+		h ^= (unsigned char)*s;
+		h *= 16777619u;
+	}
+	return h;
+}
+
+static int
+nameset_grow(struct nameset *ns)
+{
+	size_t		new_cap;
+	char		**new_slots;
+	size_t		i, mask;
+
+	if (ns->cap > SIZE_MAX / 2)
+		return -1;
+	new_cap = ns->cap ? ns->cap * 2 : 64;
+	if (new_cap > SIZE_MAX / sizeof(*new_slots))
+		return -1;
+	new_slots = calloc(new_cap, sizeof(*new_slots));
+	if (!new_slots)
+		return -1;
+	mask = new_cap - 1;
+	for (i = 0; i < ns->cap; i++) {
+		if (ns->slots[i]) {
+			size_t idx = (size_t)name_hash(ns->slots[i]) & mask;
+
+			while (new_slots[idx])
+				idx = (idx + 1) & mask;
+			new_slots[idx] = ns->slots[i];
+		}
+	}
+	free(ns->slots);
+	ns->slots = new_slots;
+	ns->cap = new_cap;
+	return 0;
+}
+
+#if ( create_missing_files == TRUE )
+static int
+nameset_has(const struct nameset *ns, const char *name)
+{
+	size_t		mask, idx;
+
+	if (!ns->cap)
+		return 0;
+	mask = ns->cap - 1;
+	idx = (size_t)name_hash(name) & mask;
+	while (ns->slots[idx]) {
+		if (!strcmp(ns->slots[idx], name))
+			return 1;
+		idx = (idx + 1) & mask;
+	}
+	return 0;
+}
+#endif
+
+/* returns 1 if already present, 0 if inserted, -1 on allocation failure */
+static int
+nameset_add(struct nameset *ns, const char *name)
+{
+	size_t		mask, idx;
+	char		*copy;
+
+	if (ns->len * 2 >= ns->cap && nameset_grow(ns) != 0)
+		return -1;
+	mask = ns->cap - 1;
+	idx = (size_t)name_hash(name) & mask;
+	while (ns->slots[idx]) {
+		if (!strcmp(ns->slots[idx], name))
+			return 1;
+		idx = (idx + 1) & mask;
+	}
+	copy = strdup(name);
+	if (!copy)
+		return -1;
+	ns->slots[idx] = copy;
+	ns->len++;
+	return 0;
+}
+
+static void
+nameset_free(struct nameset *ns)
+{
+	size_t		i;
+
+	for (i = 0; i < ns->cap; i++)
+		free(ns->slots[i]);
+	free(ns->slots);
+	ns->slots = NULL;
+	ns->cap = ns->len = 0;
+}
+#endif
+
+#if ( create_missing_files == TRUE )
+/* two names get the same key when lenient_compare() says they match */
+static char *
+lenient_key(char *key, size_t size, const char *name)
+{
+#if (sfv_lenient)
+	char		*p;
+#endif
+
+	strlcpy(key, name, size);
+#if (sfv_cleanup_lowercase)
+	strtolower(key);
+#endif
+#if (sfv_lenient)
+	for (p = key; (p = strpbrk(p, " ,.-_")); p++)
+		*p = '*';
+#endif
+	return key;
+}
+#endif
+
 /*
  * Modified	: 01.20.2002 Author	: Dark0n3
  *
@@ -422,10 +553,15 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 
 	SFVDATA		sd;
 
-//#if ( sfv_dupecheck == TRUE )
-	int		skip = 0;
-	SFVDATA		tempsd;
-//#endif
+#if ( sfv_dupecheck == TRUE )
+	struct nameset	seen = { NULL, 0, 0 };		/* names already in the sfv data */
+#endif
+#if ( create_missing_files == TRUE )
+	struct nameset	present = { NULL, 0, 0 };	/* lenient keys of the files in the dir */
+	int		present_ok = 1;
+	char		key[NAMEMAX + 8], missing[NAMEMAX + 8];
+	struct dirent	*dp;
+#endif
 
 #if ( sfv_cleanup == TRUE )
 	int		tmpfd;
@@ -475,6 +611,15 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 		remove_lock(raceI);
 		exit(EXIT_FAILURE);
 	}
+
+#if ( create_missing_files == TRUE )
+	while (dir && present_ok && (dp = readdir(dir))) {
+		if (nameset_add(&present, lenient_key(key, sizeof(key), dp->d_name)) < 0) {
+			d_log("copysfv: out of memory indexing directory, falling back to directory scan\n");
+			present_ok = 0;
+		}
+	}
+#endif
 
 	while ((fgets(fbuf, sizeof(fbuf), insfv))) {
 
@@ -592,21 +737,15 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 
 			if (!strcomp(ignored_types, ptr) && !(strcomp(allowed_types, ptr) && !matchpath(allowed_types_exemption_dirs, raceI->misc.current_path)) && !strcomp("sfv", ptr) && !strcomp("nfo", ptr)) {
 
-				skip = 0;
 #if ( sfv_dupecheck == TRUE )
-				/* read from sfvdata - no parsing; stop on error or short read */
-				/* O(n^2) per sfv - a hash set if huge sfvs ever matter */
-				lseek(outfd, 0L, SEEK_SET);
-				while (read(outfd, &tempsd, sizeof(SFVDATA)) == sizeof(SFVDATA))
-					if (!strcmp(sd.fname, tempsd.fname)) {
-						skip = 1;
-						break;
-					}
+				{
+					int dup = nameset_add(&seen, sd.fname);
 
-				lseek(outfd, 0L, SEEK_END);
-
-				if (skip)
-					continue;
+					if (dup > 0)
+						continue;
+					if (dup < 0)
+						d_log("copysfv: out of memory tracking sfv duplicates\n");
+				}
 #endif
 
 				d_log("copysfv:  File in sfv: '%s' (%x)\n", sd.fname, sd.crc32);
@@ -640,8 +779,17 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 					others++;
 
 #if ( create_missing_files == TRUE )
-				if (!findfile(dir, sd.fname) && !(matchpath(allowed_types_exemption_dirs, raceI->misc.current_path) && strcomp(allowed_types, ptr)))
+				if (!(present_ok ? nameset_has(&present, lenient_key(key, sizeof(key), sd.fname)) : (findfile(dir, sd.fname) != NULL)) && !(matchpath(allowed_types_exemption_dirs, raceI->misc.current_path) && strcomp(allowed_types, ptr))) {
 					create_missing(sd.fname);
+					/* a later line may name the marker itself */
+					if (present_ok) {
+						snprintf(missing, sizeof(missing), "%s-missing", sd.fname);
+						if (nameset_add(&present, lenient_key(key, sizeof(key), missing)) < 0) {
+							d_log("copysfv: out of memory tracking missing marker, falling back to directory scan\n");
+							present_ok = 0;
+						}
+					}
+				}
 #endif
 
 				if (write(outfd, &sd, sizeof(SFVDATA)) != sizeof(SFVDATA))
@@ -673,6 +821,12 @@ END:
 	}
 #endif
 
+#if ( sfv_dupecheck == TRUE )
+	nameset_free(&seen);
+#endif
+#if ( create_missing_files == TRUE )
+	nameset_free(&present);
+#endif
 	if (dir)
 		closedir(dir);
 	close(outfd);
