@@ -456,6 +456,139 @@ static int t_unzipok(void)
 	             "wait failure (-1) and signal death rejected");
 }
 
+/* avinfo(): hardened against 0xffffffff chunk wraparound, zero dwScale/height,
+ * and FILE* descriptor leaks on error paths. */
+static int t_avihard(void)
+{
+	static struct VIDEO vi;
+	FILE *f;
+	int fd_before, fd_after, i, rc;
+
+	/* 1. Chunk size 0xffffffff wraps size+(size&1) to 0 in uint32_t on master */
+	static const unsigned char wrap_avi[] =
+		"RIFF\x20\x00\x00\x00" "AVI "
+		"JUNK\xff\xff\xff\xff" "12345678";
+	f = fopen("wrap.avi", "wb");
+	fwrite(wrap_avi, 1, sizeof(wrap_avi) - 1, f);
+	fclose(f);
+	alarm(3);
+	rc = avinfo("wrap.avi", &vi);
+	alarm(0);
+	unlink("wrap.avi");
+	if (check(rc == 1, "0xffffffff chunk size rejected without infinite loop"))
+		return 1;
+
+	/* 2. strh.dwScale == 0 and avih.dwHeight == 0 must not divide by zero */
+	{
+		unsigned char zbuf[12 + 8 + sizeof(AVIMAINHEADER) + 8 + sizeof(AVISTREAMHEADER) + 12];
+		unsigned char *p = zbuf;
+		AVIMAINHEADER avih;
+		AVISTREAMHEADER strh;
+		DWORD sz;
+
+		memset(&avih, 0, sizeof(avih));
+		avih.dwWidth = 640;
+		avih.dwHeight = 0;
+		memset(&strh, 0, sizeof(strh));
+		strh.fccType = MKTAG('v','i','d','s');
+		strh.fccHandler = MKTAG('X','V','I','D');
+		strh.dwRate = 25;
+		strh.dwScale = 0;
+
+		memcpy(p, "RIFF", 4); p += 4;
+		sz = (DWORD)(sizeof(zbuf) - 8);
+		memcpy(p, &sz, 4); p += 4;
+		memcpy(p, "AVI ", 4); p += 4;
+		memcpy(p, "avih", 4); p += 4;
+		sz = (DWORD)sizeof(avih);
+		memcpy(p, &sz, 4); p += 4;
+		memcpy(p, &avih, sizeof(avih)); p += sizeof(avih);
+		memcpy(p, "strh", 4); p += 4;
+		sz = (DWORD)sizeof(strh);
+		memcpy(p, &sz, 4); p += 4;
+		memcpy(p, &strh, sizeof(strh)); p += sizeof(strh);
+		memcpy(p, "LIST\x04\x00\x00\x00" "movi", 12);
+
+		f = fopen("zero.avi", "wb");
+		fwrite(zbuf, 1, sizeof(zbuf), f);
+		fclose(f);
+		memset(&vi, 0, sizeof(vi));
+		rc = avinfo("zero.avi", &vi);
+		unlink("zero.avi");
+		if (check(rc == 0 && vi.width == 640 && vi.height == 0 && vi.fps == 0.0,
+		          "zero dwScale and height yield finite 0.0 fps without divide-by-zero"))
+			return 1;
+	}
+
+	/* 3. Repeated error paths must not leak FILE* descriptors */
+	f = fopen("notavi.avi", "wb");
+	fwrite("NOT_A_RIFF_FILE!", 1, 16, f);
+	fclose(f);
+	fd_before = open("/dev/null", O_RDONLY);
+	if (fd_before >= 0) close(fd_before);
+	for (i = 0; i < 32; i++)
+		(void)avinfo("notavi.avi", &vi);
+	fd_after = open("/dev/null", O_RDONLY);
+	if (fd_after >= 0) close(fd_after);
+	unlink("notavi.avi");
+	return check(fd_before >= 0 && fd_after == fd_before, "avinfo() error paths do not leak descriptors");
+}
+
+/* get_audio_header_start() / get_mpeg_audio_info(): short ID3v2, invalid synchsafe,
+ * truncated Xing frame must not read uninitialized stack bytes or leak fds. */
+static int t_mp3hard(void)
+{
+	struct audio a;
+	FILE *f;
+	int fd, off, fd_before, fd_after;
+	static const unsigned char bad_sync[10] = { 'I', 'D', '3', 4, 0, 0, 0xff, 0xff, 0xff, 0xff };
+	static const unsigned char short_xing[20] = {
+		0xff, 0xfb, 0x90, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		'X', 'i', 'n', 'g', 0, 0, 0
+	};
+
+	/* 1. 3-byte "ID3" must return 0, not parse uninitialized bytes 6..9 */
+	f = fopen("short_id3.mp3", "wb");
+	fwrite("ID3", 1, 3, f);
+	fclose(f);
+	dirty_stack();
+	fd = open("short_id3.mp3", O_RDONLY);
+	off = get_audio_header_start(fd);
+	close(fd);
+	unlink("short_id3.mp3");
+	if (check(off == 0, "short 3-byte ID3 returns offset 0"))
+		return 1;
+
+	/* 2. Non-synchsafe ID3v2 size bytes (MSB set) must not overflow signed shift */
+	f = fopen("badsync.mp3", "wb");
+	fwrite(bad_sync, 1, sizeof(bad_sync), f);
+	fclose(f);
+	fd = open("badsync.mp3", O_RDONLY);
+	off = get_audio_header_start(fd);
+	close(fd);
+	unlink("badsync.mp3");
+	if (check(off == 0, "non-synchsafe ID3v2 size rejected as 0"))
+		return 1;
+
+	/* 3. Truncated Xing MP3 must initialize cleanly and not leak fds */
+	f = fopen("trunc_xing.mp3", "wb");
+	fwrite(short_xing, 1, sizeof(short_xing), f);
+	fclose(f);
+	fd_before = open("/dev/null", O_RDONLY);
+	if (fd_before >= 0) close(fd_before);
+	dirty_stack();
+	memset(&a, 0, sizeof(a));
+	get_audio_info("trunc_xing.mp3", &a);
+	fd_after = open("/dev/null", O_RDONLY);
+	if (fd_after >= 0) close(fd_after);
+	unlink("trunc_xing.mp3");
+	return check(fd_before >= 0 && fd_after == fd_before &&
+	             a.is_vbr == 1 && !strcmp(a.vbr_version_string, "Not LAME") &&
+	             !strcmp(a.vbr_stereo_mode, "Undefined") &&
+	             a.vbr_quality == 0 && a.vbr_minimum_bitrate == 0,
+	             "truncated Xing MP3 leaves VBR fields deterministic with no fd leak");
+}
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -472,6 +605,8 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "writetop")) return t_writetop();
 	if (!strcmp(t, "dirlist")) return t_dirlist();
 	if (!strcmp(t, "avi")) return t_avi();
+	if (!strcmp(t, "avihard")) return t_avihard();
+	if (!strcmp(t, "mp3hard")) return t_mp3hard();
 	if (!strcmp(t, "lenient")) return t_lenient();
 	if (!strcmp(t, "unpad")) return t_unpad();
 	if (!strcmp(t, "convrange")) return t_convrange();

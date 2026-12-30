@@ -27,4 +27,6 @@ unit mirror    "complete(): preexisting .message replaced by mirror symlink (mes
 unit convpct   "convert(): %p never rounds to 100% while files are missing"
 unit convbytes "convert()/convert_group(): %b preserves 64-bit byte counts"
 unit unzipok   "unzip_status_ok(): allow_error2_in_unzip checks unzip exit code, not errno"
+unit avihard   "avinfo(): 0xffffffff chunk wrap, zero dwScale/height, and fd leak checks"
+unit mp3hard   "get_audio_header_start()/get_mpeg_audio_info(): short ID3v2, bad synchsafe, truncated Xing"
 summary

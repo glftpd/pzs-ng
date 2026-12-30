@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <ctype.h>
+#include <sys/stat.h>
 #include "mp3info.h"
 #include "objects.h"
 #include "multimedia.h"
@@ -14,7 +16,6 @@
 
 #ifdef HAVE_FLAC_HEADERS
 
-#include <sys/stat.h>
 #include <FLAC/metadata.h>
 #include <FLAC/format.h>
 
@@ -222,29 +223,51 @@ get_audio_info(char *f, struct audio *audio)
 		strip_chars(audio->id3_title, BAD_STR);
 		strip_chars(audio->id3_album, BAD_STR);
 		/* convert 'k' and 'o' to numbers and verify all are digits */
-		if (tolower(audio->id3_year[1]) == 'k') { /* like 2k2 */
+		if (tolower((unsigned char)audio->id3_year[1]) == 'k') { /* like 2k2 */
 			audio->id3_year[3] = audio->id3_year[2];
 			audio->id3_year[1] = audio->id3_year[2] = '0';
-		} else if (tolower(audio->id3_year[1]) == 'o' ||
-				tolower(audio->id3_year[2]) == 'o' ||
-				tolower(audio->id3_year[3]) == 'o') {
-			if (tolower(audio->id3_year[1]) == 'o') { /* like 2oo2 */
+		} else if (tolower((unsigned char)audio->id3_year[1]) == 'o' ||
+				tolower((unsigned char)audio->id3_year[2]) == 'o' ||
+				tolower((unsigned char)audio->id3_year[3]) == 'o') {
+			if (tolower((unsigned char)audio->id3_year[1]) == 'o') { /* like 2oo2 */
 				audio->id3_year[1] = '0';
 			}
-			if (tolower(audio->id3_year[2]) == 'o') {
+			if (tolower((unsigned char)audio->id3_year[2]) == 'o') {
 				audio->id3_year[2] = '0';
 			}
-			if (tolower(audio->id3_year[3]) == 'o') {
+			if (tolower((unsigned char)audio->id3_year[3]) == 'o') {
 				audio->id3_year[3] = '0';
 			}
 		}
-		if (!isdigit(audio->id3_year[0]) ||
-				!isdigit(audio->id3_year[1]) ||
-				!isdigit(audio->id3_year[2]) ||
-				!isdigit(audio->id3_year[3])) {
+		if (!isdigit((unsigned char)audio->id3_year[0]) ||
+				!isdigit((unsigned char)audio->id3_year[1]) ||
+				!isdigit((unsigned char)audio->id3_year[2]) ||
+				!isdigit((unsigned char)audio->id3_year[3])) {
 			memset(audio->id3_year, '0', 4);
 		}
 	}
+}
+
+static int
+read_at(int fd, off_t offset, void *buf, size_t len)
+{
+	unsigned char *p = (unsigned char *)buf;
+	size_t done = 0;
+
+	if (offset < 0 || lseek(fd, offset, SEEK_SET) < 0)
+		return 0;
+	while (done < len) {
+		ssize_t r = read(fd, p + done, len - done);
+		if (r < 0) {
+			if (errno == EINTR)
+				continue;
+			return 0;
+		}
+		if (r == 0)
+			return 0;
+		done += (size_t)r;
+	}
+	return 1;
 }
 
 /*
@@ -257,10 +280,10 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 {
 	int		fd;
 	int		n;
-	unsigned char	header[4];
-	unsigned char	vbr_header[4];
-	unsigned char	xing_header1[4], xing_header2[4], xing_header3[4];
-	unsigned char	fraunhofer_header[4];
+	unsigned char	header[4] = {0};
+	unsigned char	vbr_header[4] = {0};
+	unsigned char	xing_header1[4] = {0}, xing_header2[4] = {0}, xing_header3[4] = {0};
+	unsigned char	fraunhofer_header[4] = {0};
 	unsigned char	version;
 	unsigned char	layer;
 	unsigned char	t_bitrate;
@@ -278,7 +301,8 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 	unsigned int	sr_v25[] = {11025, 12000, 8000, 0};
 	int		audio_header_start = 0;
 	int		t1;
-	unsigned char	vbr_misc;
+	unsigned char	vbr_misc = 0;
+	unsigned char	vbr_byte = 0;
 
 	d_log("multimedia.c: get_mpeg_audio_info() - starting: %s\n", f);
 
@@ -292,9 +316,13 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 	/* Skip ID3v2 header if present, as it may contain chars resembling an mp3 header */
 	if ((audio_header_start = get_audio_header_start(fd)) < 0) {
 		d_log("multimedia.c: get_mpeg_audio_info() - error finding offset: %s\n", strerror(errno));
+		close(fd);
 		return;
 	}
-	lseek(fd, audio_header_start, SEEK_SET);
+	if (lseek(fd, audio_header_start, SEEK_SET) < 0) {
+		close(fd);
+		return;
+	}
 
 	n = 2;
 	while (read(fd, header + 2 - n, n) == n) {
@@ -387,22 +415,13 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 		audio->channelmode = chanmode_s[channelmode];
 
 		/* LAME VBR TAG */
-		lseek(fd, 13 + audio_header_start, SEEK_SET);
-		if (read(fd, xing_header1, 4) == -1) {
-			d_log("multimedia.c: get_mpeg_audio_info() - read() for xing_header1 failed - may lead to unexpected result.\n");
-		}
-		lseek(fd, 21 + audio_header_start, SEEK_SET);
-		if (read(fd, xing_header2, 4) == -1) {
-			d_log("multimedia.c: get_mpeg_audio_info() - read() for xing_header2 failed - may lead to unexpected result.\n");
-		}
-		lseek(fd, 36 + audio_header_start, SEEK_SET);
-		if (read(fd, xing_header3, 4) == -1) {
-			d_log("multimedia.c: get_mpeg_audio_info() - read() for xing_header3 failed - may lead to unexpected result.\n");
-		}
-		lseek(fd, 36 + audio_header_start, SEEK_SET);
-		if (read(fd, fraunhofer_header, 4) == -1) {
-			d_log("multimedia.c: get_mpeg_audio_info() - read() for fraunhofer_header failed - may lead to unexpected result.\n");
-		}
+		if (!read_at(fd, (off_t)audio_header_start + 13, xing_header1, 4))
+			memset(xing_header1, 0, sizeof(xing_header1));
+		if (!read_at(fd, (off_t)audio_header_start + 21, xing_header2, 4))
+			memset(xing_header2, 0, sizeof(xing_header2));
+		if (!read_at(fd, (off_t)audio_header_start + 36, xing_header3, 4))
+			memset(xing_header3, 0, sizeof(xing_header3));
+		memcpy(fraunhofer_header, xing_header3, sizeof(fraunhofer_header));
 
 		if (memcmp(xing_header1, "Xing", 4) == 0 ||
 		    memcmp(xing_header2, "Xing", 4) == 0 ||
@@ -410,74 +429,59 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 		    memcmp(xing_header3, "Xing", 4) == 0 ||
 		    memcmp(fraunhofer_header, "VBRI", 4) == 0) {
 
-			lseek(fd, 165 + audio_header_start, SEEK_SET);
-			if (read(fd, &audio->vbr_oldnew, 1) == -1) {
-				d_log("multimedia.c: get_mpeg_audio_info() - read() for audio->vbr_oldnew failed - may lead to unexpected result.\n");
-			}
-			audio->vbr_oldnew = (audio->vbr_oldnew & 4) >> 2; /* vbr method (vbr-old, vbr-new) */
+			if (read_at(fd, (off_t)audio_header_start + 165, &vbr_byte, 1))
+				audio->vbr_oldnew = (char)((vbr_byte & 4) >> 2); /* vbr method (vbr-old, vbr-new) */
 
-			lseek(fd, 180 + audio_header_start, SEEK_SET);
-			if (read(fd, &vbr_misc, 1) == -1) {
-				d_log("multimedia.c: get_mpeg_audio_info() - read() for vbr_misc failed - may lead to unexpected result.\n");
-			}
-			audio->vbr_noiseshaping = (vbr_misc & 3); /* vbr noiseshaping */
-			if (((vbr_misc & 28) >> 2) == 0)
-				sprintf(audio->vbr_stereo_mode, "Mono");
-			else if (((vbr_misc & 28) >> 2) == 1)
-				sprintf(audio->vbr_stereo_mode, "Stereo");
-			else if (((vbr_misc & 28) >> 2) == 2)
-				sprintf(audio->vbr_stereo_mode, "Dual");
-			else if (((vbr_misc & 28) >> 2) == 3)
-				sprintf(audio->vbr_stereo_mode, "Joint");
-			else if (((vbr_misc & 28) >> 2) == 4)
-				sprintf(audio->vbr_stereo_mode, "Force");
-			else if (((vbr_misc & 28) >> 2) == 5)
-				sprintf(audio->vbr_stereo_mode, "Auto");
-			else if (((vbr_misc & 28) >> 2) == 6)
-				sprintf(audio->vbr_stereo_mode, "Intensity");
-/*			audio->vbr_stereo_mode = (vbr_misc & 28) >> 2; // vbr stereo mode */
-			if (((vbr_misc & 32) >> 5))
-				sprintf(audio->vbr_unwise, "Yes");
-/*			audio->vbr_unwise = (vbr_misc & 32) >> 5;      // vbr unwise setting */
-			if (((vbr_misc & 192) >> 6) == 0)
-				sprintf(audio->vbr_source, "<32.000Hz");
-			else if (((vbr_misc & 192) >> 6) == 1)
-				sprintf(audio->vbr_source, "44.100Hz");
-			else if (((vbr_misc & 192) >> 6) == 2)
-				sprintf(audio->vbr_source, "48.000Hz");
-			else
-				sprintf(audio->vbr_source, ">48.000Hz");
-/*			audio->vbr_source = (*vbr_misc & 192) >> 6;     // vbr source sample frequency */
-
-			lseek(fd, 176 + audio_header_start, SEEK_SET);
-			if (read(fd, &audio->vbr_minimum_bitrate, 1) == -1) { /* minimumvbr bitrate, or abr bitrate */
-				d_log("multimedia.c: get_mpeg_audio_info() - read() for audio->vbr_minimum_bitrate failed - may lead to unexpected result.\n");
+			if (read_at(fd, (off_t)audio_header_start + 180, &vbr_misc, 1)) {
+				audio->vbr_noiseshaping = (vbr_misc & 3); /* vbr noiseshaping */
+				if (((vbr_misc & 28) >> 2) == 0)
+					sprintf(audio->vbr_stereo_mode, "Mono");
+				else if (((vbr_misc & 28) >> 2) == 1)
+					sprintf(audio->vbr_stereo_mode, "Stereo");
+				else if (((vbr_misc & 28) >> 2) == 2)
+					sprintf(audio->vbr_stereo_mode, "Dual");
+				else if (((vbr_misc & 28) >> 2) == 3)
+					sprintf(audio->vbr_stereo_mode, "Joint");
+				else if (((vbr_misc & 28) >> 2) == 4)
+					sprintf(audio->vbr_stereo_mode, "Force");
+				else if (((vbr_misc & 28) >> 2) == 5)
+					sprintf(audio->vbr_stereo_mode, "Auto");
+				else if (((vbr_misc & 28) >> 2) == 6)
+					sprintf(audio->vbr_stereo_mode, "Intensity");
+				if (((vbr_misc & 32) >> 5))
+					sprintf(audio->vbr_unwise, "Yes");
+				if (((vbr_misc & 192) >> 6) == 0)
+					sprintf(audio->vbr_source, "<32.000Hz");
+				else if (((vbr_misc & 192) >> 6) == 1)
+					sprintf(audio->vbr_source, "44.100Hz");
+				else if (((vbr_misc & 192) >> 6) == 2)
+					sprintf(audio->vbr_source, "48.000Hz");
+				else
+					sprintf(audio->vbr_source, ">48.000Hz");
 			}
 
-			lseek(fd, 155 + audio_header_start, SEEK_SET);
-			if (read(fd, &audio->vbr_quality, 1) == -1) { /* vbr quality setting */
-				d_log("multimedia.c: get_mpeg_audio_info() - read() for audio->vbr_quality failed - may lead to unexpected result.\n");
-			}
+			if (read_at(fd, (off_t)audio_header_start + 176, &vbr_byte, 1))
+				audio->vbr_minimum_bitrate = vbr_byte;
 
-			lseek(fd, 156 + audio_header_start, SEEK_SET);
-			if (read(fd, audio->vbr_version_string, 9) == -1) { /* vbr version, short string */
-				d_log("multimedia.c: get_mpeg_audio_info() - read() for audio->vbr_version_string failed - may lead to unexpected result.\n");
-			}
-			audio->vbr_version_string[9] = 0;
-			for (t1 = 9; t1 > 0; t1--) {
-				if (audio->vbr_version_string[t1] > 32) {
-					break;
+			if (read_at(fd, (off_t)audio_header_start + 155, &vbr_byte, 1))
+				audio->vbr_quality = vbr_byte;
+
+			if (read_at(fd, (off_t)audio_header_start + 156, audio->vbr_version_string, 9)) {
+				audio->vbr_version_string[9] = 0;
+				for (t1 = 8; t1 >= 0; t1--) {
+					if ((unsigned char)audio->vbr_version_string[t1] > 32) {
+						break;
+					}
+					audio->vbr_version_string[t1] = 0;
 				}
-				audio->vbr_version_string[t1] = 0;
+			} else {
+				audio->vbr_version_string[0] = 0;
 			}
 
 			audio->is_vbr = 1;
 			if (memcmp(audio->vbr_version_string, "LAME", 4) == 0) {
-				lseek(fd, 182 + audio_header_start, SEEK_SET);
-				if (read(fd, vbr_header, 2) == -1) {
-					d_log("multimedia.c: get_mpeg_audio_info() - read() for vbr_header failed - may lead to unexpected result.\n");
-				}
-				sprintf(audio->vbr_preset, "%s", get_preset((char *)vbr_header));
+				if (read_at(fd, (off_t)audio_header_start + 182, vbr_header, 2))
+					snprintf(audio->vbr_preset, sizeof(audio->vbr_preset), "%s", get_preset((char *)vbr_header));
 
 				if (audio->vbr_version_string[4] == 32)
 					audio->vbr_version_string[4] = 0;
@@ -526,7 +530,7 @@ void
 get_flac_audio_info(char *f, struct audio *audio)
 {
 	int fd;
-	FLAC__StreamMetadata *temp_meta; /* union that holds all vorbis meta data */
+	FLAC__StreamMetadata *temp_meta = NULL; /* union that holds all vorbis meta data */
 
 	d_log("multimedia.c: get_flac_audio_info() - starting: %s\n", f);
 
@@ -536,89 +540,78 @@ get_flac_audio_info(char *f, struct audio *audio)
 		return;
 	}
 
-	temp_meta = FLAC__metadata_object_new(FLAC__METADATA_TYPE_VORBIS_COMMENT);
-
-	if (FLAC__metadata_get_tags(f, &temp_meta)) {
+	if (FLAC__metadata_get_tags(f, &temp_meta) && temp_meta != NULL) {
 		FLAC__uint32 i, j, k = 0;
+		const FLAC__byte *vstr = temp_meta->data.vorbis_comment.vendor_string.entry;
+		FLAC__uint32 vlen = temp_meta->data.vorbis_comment.vendor_string.length;
 
-		d_log("multimedia.c: get_flac_audio_info() - read metadata -- vendor string length: %d, string: %s\n", temp_meta->data.vorbis_comment.vendor_string.length, temp_meta->data.vorbis_comment.vendor_string.entry);
-		if (temp_meta->data.vorbis_comment.vendor_string.length > 0) {
-			if (temp_meta->data.vorbis_comment.vendor_string.length >= 17 &&
-			    !strncmp((char *)temp_meta->data.vorbis_comment.vendor_string.entry, "reference libFLAC", 17))
+		d_log("multimedia.c: get_flac_audio_info() - read metadata -- vendor string length: %u, string: %s\n",
+		      (unsigned int)vlen, vstr ? (const char *)vstr : "");
+		if (vstr != NULL && vlen > 0) {
+			if (vlen >= 17 && !strncmp((const char *)vstr, "reference libFLAC", 17))
 				k = 10;
-			for (i = 0; i < NAME_MAX - 1 && i + k < temp_meta->data.vorbis_comment.vendor_string.length; ++i)
-				audio->vbr_version_string[i] = temp_meta->data.vorbis_comment.vendor_string.entry[i+k];
+			for (i = 0; i < sizeof(audio->vbr_version_string) - 1 && i + k < vlen; ++i)
+				audio->vbr_version_string[i] = (char)vstr[i + k];
 			audio->vbr_version_string[i] = '\0';
 		}
 
 		for (i = 0; i < temp_meta->data.vorbis_comment.num_comments; ++i) {
-			d_log("multimedia.c: get_flac_audio_info() - comment #%d: length = %d, data = %s\n", i, temp_meta->data.vorbis_comment.comments[i].length, temp_meta->data.vorbis_comment.comments[i].entry);
+			const FLAC__byte *entry = temp_meta->data.vorbis_comment.comments[i].entry;
+			FLAC__uint32 clen = temp_meta->data.vorbis_comment.comments[i].length;
+			FLAC__uint32 val_len;
+
+			if (entry == NULL || clen == 0)
+				continue;
+			d_log("multimedia.c: get_flac_audio_info() - comment #%u: length = %u, data = %s\n",
+			      (unsigned int)i, (unsigned int)clen, (const char *)entry);
 
 			j = 0;
-			while (j < temp_meta->data.vorbis_comment.comments[i].length && temp_meta->data.vorbis_comment.comments[i].entry[j] != '=')
+			while (j < clen && entry[j] != '=')
 				++j;
+			if (j == 0 || j >= clen) {
+				d_log("multimedia.c: get_flac_audio_info() - Malformed comment (no '='): %s\n", (const char *)entry);
+				continue;
+			}
+			val_len = clen - (j + 1);
 
-			if (!strncasecmp((char *)temp_meta->data.vorbis_comment.comments[i].entry, "ARTIST", j)) {
-				++j;
-				if (temp_meta->data.vorbis_comment.comments[i].entry[j]) {
-					k = 0;
-					while (k < NAME_MAX - 1 && temp_meta->data.vorbis_comment.comments[i].entry[j]) {
-						audio->id3_artist[k] = temp_meta->data.vorbis_comment.comments[i].entry[j];
-						++k;
-						++j;
-					}
+			if (j == 6 && !strncasecmp((const char *)entry, "ARTIST", 6)) {
+				if (val_len > 0 && entry[j + 1] != '\0') {
+					for (k = 0; k < sizeof(audio->id3_artist) - 1 && k < val_len && entry[j + 1 + k] != '\0'; ++k)
+						audio->id3_artist[k] = (char)entry[j + 1 + k];
 					audio->id3_artist[k] = '\0';
 				}
-
-			} else if (!strncasecmp((char *)temp_meta->data.vorbis_comment.comments[i].entry, "TITLE", j)) {
-				++j;
-				if (temp_meta->data.vorbis_comment.comments[i].entry[j]) {
-					k = 0;
-					while (k < NAME_MAX - 1 && temp_meta->data.vorbis_comment.comments[i].entry[j]) {
-						audio->id3_title[k] = temp_meta->data.vorbis_comment.comments[i].entry[j];
-						++k;
-						++j;
-					}
+			} else if (j == 5 && !strncasecmp((const char *)entry, "TITLE", 5)) {
+				if (val_len > 0 && entry[j + 1] != '\0') {
+					for (k = 0; k < sizeof(audio->id3_title) - 1 && k < val_len && entry[j + 1 + k] != '\0'; ++k)
+						audio->id3_title[k] = (char)entry[j + 1 + k];
 					audio->id3_title[k] = '\0';
 				}
-
-			} else if (!strncasecmp((char *)temp_meta->data.vorbis_comment.comments[i].entry, "ALBUM", j)) {
-				++j;
-				if (temp_meta->data.vorbis_comment.comments[i].entry[j]) {
-					k = 0;
-					while (k < NAME_MAX - 1 && temp_meta->data.vorbis_comment.comments[i].entry[j]) {
-						audio->id3_album[k] = temp_meta->data.vorbis_comment.comments[i].entry[j];
-						++k;
-						++j;
-					}
+			} else if (j == 5 && !strncasecmp((const char *)entry, "ALBUM", 5)) {
+				if (val_len > 0 && entry[j + 1] != '\0') {
+					for (k = 0; k < sizeof(audio->id3_album) - 1 && k < val_len && entry[j + 1 + k] != '\0'; ++k)
+						audio->id3_album[k] = (char)entry[j + 1 + k];
 					audio->id3_album[k] = '\0';
 				}
-
-			} else if (!strncasecmp((char *)temp_meta->data.vorbis_comment.comments[i].entry, "DATE", j)) {
-				++j;
-				if (temp_meta->data.vorbis_comment.comments[i].entry[j]) {
-					k = 0;
-					while (k < 4 && temp_meta->data.vorbis_comment.comments[i].entry[j]) {
-						audio->id3_year[k] = temp_meta->data.vorbis_comment.comments[i].entry[j];
-						++k;
-						++j;
-					}
+			} else if (j == 4 && !strncasecmp((const char *)entry, "DATE", 4)) {
+				if (val_len > 0 && entry[j + 1] != '\0') {
+					for (k = 0; k < 4 && k < val_len && entry[j + 1 + k] != '\0'; ++k)
+						audio->id3_year[k] = (char)entry[j + 1 + k];
 					audio->id3_year[k] = '\0';
 				}
-
-			} else if (!strncasecmp((char *)temp_meta->data.vorbis_comment.comments[i].entry, "GENRE", j)) {
-				++j;
-				if (temp_meta->data.vorbis_comment.comments[i].entry[j]) {
+			} else if (j == 5 && !strncasecmp((const char *)entry, "GENRE", 5)) {
+				if (val_len > 0 && entry[j + 1] != '\0') {
+					char genre_buf[NAME_MAX];
+					for (k = 0; k < sizeof(genre_buf) - 1 && k < val_len && entry[j + 1 + k] != '\0'; ++k)
+						genre_buf[k] = (char)entry[j + 1 + k];
+					genre_buf[k] = '\0';
+					safe_genre(genre_buf);
 					k = 0;
-					/* (unsigned)1 to get rid of compiler warning */
-					while (k < genre_count - (unsigned)1 && strcmp(safe_genre((char *)temp_meta->data.vorbis_comment.comments[i].entry + j), genre_s[k]))
+					while (k < (FLAC__uint32)(genre_count - 1) && strcmp(genre_buf, genre_s[k]))
 						++k;
 					audio->id3_genre = genre_s[k];
 				}
-
 			} else
-				d_log("multimedia.c: get_flac_audio_info() - Nonindexed tag found: %s\n", temp_meta->data.vorbis_comment.comments[i].entry);
-
+				d_log("multimedia.c: get_flac_audio_info() - Nonindexed tag found: %s\n", (const char *)entry);
 		}
 
 		d_log("multimedia.c: get_flac_audio_info() - TAG audio info: --- artist: %s, album: %s, title: %s, year: %s, genre: %s\n", audio->id3_artist, audio->id3_album, audio->id3_title, audio->id3_year, audio->id3_genre);
@@ -626,15 +619,18 @@ get_flac_audio_info(char *f, struct audio *audio)
 	} else
 		d_log("multimedia.c: get_flac_audio_info() - failed getting comment meta data\n");
 
-	if(temp_meta != NULL)
+	if (temp_meta != NULL) {
 		FLAC__metadata_object_delete(temp_meta);
+		temp_meta = NULL;
+	}
 	temp_meta = FLAC__metadata_object_new(FLAC__METADATA_TYPE_STREAMINFO);
 
 	/* now get technical info */
-	if (FLAC__metadata_get_streaminfo(f, temp_meta)) {
+	if (temp_meta != NULL && FLAC__metadata_get_streaminfo(f, temp_meta)) {
 		struct stat st;
 
-		snprintf(audio->samplingrate, sizeof audio->samplingrate, "%d",  temp_meta->data.stream_info.sample_rate);
+		st.st_size = 0;
+		snprintf(audio->samplingrate, sizeof audio->samplingrate, "%u", (unsigned int)temp_meta->data.stream_info.sample_rate);
 
 		if (temp_meta->data.stream_info.channels < 9)
 			audio->channelmode = flac_chanmode_s[temp_meta->data.stream_info.channels];
@@ -643,21 +639,24 @@ get_flac_audio_info(char *f, struct audio *audio)
 		 * duration = total samples / samplerate in Hz -> s
 		 * --> bitrate = (filesize in bytes * samplerate in Hz)/(125 * total samples) -> kbps
 		 */
-		stat(f, &st);
+		if (fstat(fd, &st) == 0 && st.st_size > 0 && temp_meta->data.stream_info.total_samples > 0) {
+			unsigned long long num = (unsigned long long)st.st_size * (unsigned long long)temp_meta->data.stream_info.sample_rate;
+			unsigned long long den = 125ULL * (unsigned long long)temp_meta->data.stream_info.total_samples;
+			if (den > 0)
+				snprintf(audio->bitrate, sizeof audio->bitrate, "%llu", num / den);
+		}
 
-		if (temp_meta->data.stream_info.total_samples)
-			snprintf(audio->bitrate, sizeof audio->bitrate, "%llu", (unsigned long long)((st.st_size * temp_meta->data.stream_info.sample_rate) / (125 * temp_meta->data.stream_info.total_samples)));
-
-		d_log("multimedia.c: get_flac_audio_info() - stream info: %d Hz, %d channel(s), %d bits per sample, %llu total samples\n", temp_meta->data.stream_info.sample_rate,
-														temp_meta->data.stream_info.channels,
-														temp_meta->data.stream_info.bits_per_sample,
-														(unsigned long long)temp_meta->data.stream_info.total_samples);
+		d_log("multimedia.c: get_flac_audio_info() - stream info: %u Hz, %u channel(s), %u bits per sample, %llu total samples\n",
+		      (unsigned int)temp_meta->data.stream_info.sample_rate,
+		      (unsigned int)temp_meta->data.stream_info.channels,
+		      (unsigned int)temp_meta->data.stream_info.bits_per_sample,
+		      (unsigned long long)temp_meta->data.stream_info.total_samples);
 		d_log("multimedia.c: get_flac_audio_info() - filesize: %lld, bitrate: %s\n", (long long)st.st_size, audio->bitrate);
 
 	} else
 		d_log("multimedia.c: get_flac_audio_info() - failed getting stream meta data\n");
 
-	if(temp_meta != NULL)
+	if (temp_meta != NULL)
 		FLAC__metadata_object_delete(temp_meta);
 
 	close(fd);
@@ -741,11 +740,12 @@ WORD get16(FILE *f)
 int avinfo(char *filename, struct VIDEO *vinfo)
 {
 	FILE *f;
+	struct stat st;
 	FOURCC tag, list = 0, vids = 0, type = 0;
 	DWORD size, hz = 0;
 	WORD auds = 0, ch = 0;
-	double fps = 0;
-	int width = 0, height = 0, i;
+	double fps = 0.0, aspect = 0.0;
+	int width = 0, height = 0, i, ret = 0;
 	char buf[1024], fourcc_vids[5];
 	const char *_vids = "Unknown codec", *_auds = "Unknown codec";
 
@@ -755,101 +755,126 @@ int avinfo(char *filename, struct VIDEO *vinfo)
 		d_log("avinfo: Unable to open file.\n");
 		return 1;
 	}
-	if (!(tag = get32(f)))
-		return 1;
-	if (!(size = get32(f)))
-		return 1;
+	if (fstat(fileno(f), &st) != 0) {
+		ret = 1;
+		goto out;
+	}
+	if (!(tag = get32(f))) {
+		ret = 1;
+		goto out;
+	}
+	if (!(size = get32(f))) {
+		ret = 1;
+		goto out;
+	}
 
 	if (tag != MKTAG('R','I','F','F')) {
 		d_log("avinfo: Not a RIFF file.\n");
-		return 2;
+		ret = 2;
+		goto out;
 	}
-	if (!(tag = get32(f)))
-		return 1;
+	if (!(tag = get32(f))) {
+		ret = 1;
+		goto out;
+	}
 
 	if (tag != MKTAG('A','V','I',' ')) {
 		d_log("avinfo: Not an AVI file.\n");
-		return 2;
+		ret = 2;
+		goto out;
 	}
-	while (!feof(f)) {
-		if (!(tag = get32(f)))
-			return 1;
-		if (!(size = get32(f)))
-			return 1;
+	while (1) {
+		off_t chunk_start, padded;
 
+		if (fread(&tag, sizeof(tag), 1, f) != 1 ||
+		    fread(&size, sizeof(size), 1, f) != 1) {
+			d_log("avinfo: Premature end of file.\n");
+			ret = 1;
+			goto out;
+		}
 		if (!tag) {
 			d_log("avinfo: Invalid file format.\n");
-			return 2;
+			ret = 2;
+			goto out;
 		}
 		if (tag == MKTAG('L','I','S','T')) {
-			if ((list = get32(f)) == MKTAG('m','o','v','i')) {
-				fclose(f);
-				break;
+			if (size < 4) {
+				d_log("avinfo: Truncated LIST chunk.\n");
+				ret = 2;
+				goto out;
 			}
+			if (fread(&list, sizeof(list), 1, f) != 1) {
+				d_log("avinfo: Premature end of file.\n");
+				ret = 1;
+				goto out;
+			}
+			if (list == MKTAG('m','o','v','i'))
+				break;
 			continue;
 		}
-		
+
+		chunk_start = ftello(f);
+		padded = (off_t)size + (off_t)(size & 1U);
+		if (chunk_start < 0 || padded < 0 ||
+		    (st.st_size >= 0 && chunk_start > st.st_size - padded)) {
+			d_log("avinfo: Chunk size exceeds file size.\n");
+			ret = 1;
+			goto out;
+		}
+
 		if (tag == MKTAG('a','v','i','h')) {
 			AVIMAINHEADER avih;
 
 			memset(&avih, 0, sizeof(avih));
-			if (fread(&avih, sizeof(avih), 1, f) == 1) {
+			if (size >= sizeof(avih) && fread(&avih, sizeof(avih), 1, f) == 1) {
 				width = avih.dwWidth;
 				height = avih.dwHeight;
 			} else {
 				d_log("avinfo: short read on avih, skipping\n");
 			}
-
-			fseek(f, -sizeof(avih), SEEK_CUR);
-		}
-
-		if (tag == MKTAG('s','t','r','h')) {
+		} else if (tag == MKTAG('s','t','r','h')) {
 			AVISTREAMHEADER strh;
 
 			memset(&strh, 0, sizeof(strh));
-			if (fread(&strh, sizeof(strh), 1, f) == 1) {
+			if (size >= sizeof(strh) && fread(&strh, sizeof(strh), 1, f) == 1) {
 				if ((type = strh.fccType) == MKTAG('v','i','d','s')) {
 					vids = strh.fccHandler;
-					fps = (double) strh.dwRate / (double) strh.dwScale;
+					fps = (strh.dwScale != 0) ?
+					      ((double)strh.dwRate / (double)strh.dwScale) : 0.0;
 				}
 			} else {
 				d_log("avinfo: short read on strh, skipping\n");
 			}
-
-			fseek(f, -sizeof(strh), SEEK_CUR);
-		}
-
-		if (tag == MKTAG('s','t','r','f')) {
+		} else if (tag == MKTAG('s','t','r','f')) {
 			if (type == MKTAG('a','u','d','s')) {
 				WAVEFORMATEX wave;
 
 				memset(&wave, 0, sizeof(wave));
-				if (fread(&wave, sizeof(wave), 1, f) == 1) {
+				if (size >= sizeof(wave) && fread(&wave, sizeof(wave), 1, f) == 1) {
 					hz = wave.nSamplesPerSec;
 					ch = wave.nChannels;
 					auds = wave.wFormatTag;
 				} else {
 					d_log("avinfo: short read on wave, skipping\n");
 				}
-
-				fseek(f, -sizeof(wave), SEEK_CUR);
 			}
-			
+
 			if (type == MKTAG('v','i','d','s') && !vids) {
 				BITMAPINFOHEADER bm;
 
 				memset(&bm, 0, sizeof(bm));
-				if (fread(&bm, sizeof(bm), 1, f) == 1) {
+				if (size >= sizeof(bm) && fread(&bm, sizeof(bm), 1, f) == 1) {
 					vids = bm.biCompression;
 				} else {
 					d_log("avinfo: short read on bm, skipping\n");
 				}
-
-				fseek(f, -sizeof(bm), SEEK_CUR);
 			}
 		}
 
-		fseek(f, size + (size & 1), SEEK_CUR);
+		if (fseeko(f, chunk_start + padded, SEEK_SET) != 0) {
+			ret = 1;
+			goto out;
+		}
 	}
 
 	for (i = 0; audio_formats[i].tag; i++)
@@ -862,17 +887,18 @@ int avinfo(char *filename, struct VIDEO *vinfo)
 		if (!strcasecmp(video_formats[i].tag, fourcc_vids))
 			_vids = video_formats[i].descr;
 
+	aspect = (height > 0) ? ((double)width / (double)height) : 0.0;
 	if (hz || ch || auds)
-		sprintf(buf,
+		snprintf(buf, sizeof(buf),
 			"Video: %dx%d (%.2f), %.3f fps, %s [%s] - "
-			"Audio: %dHz, %dch, %s [0x%.4x]",
-			width, height, (double)width/height, fps, _vids, fourcc(vids),
-			hz, ch, _auds, auds);
+			"Audio: %uHz, %uch, %s [0x%.4x]",
+			width, height, aspect, fps, _vids, fourcc(vids),
+			(unsigned int)hz, (unsigned int)ch, _auds, (unsigned int)auds);
 	else
-		sprintf(buf,
+		snprintf(buf, sizeof(buf),
 			"Video: %dx%d (%.2f), %.3f fps, %s [%s] - "
 			"No audio",
-			width, height, (double)width/height, fps, _vids, fourcc(vids));
+			width, height, aspect, fps, _vids, fourcc(vids));
 	d_log("avinfo: %s\n", buf);
 	vinfo->width = width;
 	vinfo->height = height;
@@ -883,7 +909,10 @@ int avinfo(char *filename, struct VIDEO *vinfo)
 	snprintf(vinfo->fourcc, sizeof(vinfo->fourcc), "%s", fourcc(vids));
 	snprintf(vinfo->audio, sizeof(vinfo->audio), "%s", _auds);
 	snprintf(vinfo->audiotype, sizeof(vinfo->audiotype), "0x%.4x", auds);
-	return 0;
+
+out:
+	fclose(f);
+	return ret;
 }
 
 
@@ -898,22 +927,28 @@ int avinfo(char *filename, struct VIDEO *vinfo)
 int get_audio_header_start(int fd) {
 	int result = -1;
 	unsigned char id3v2_header[10];
+	ssize_t n;
 
 	/* Go to start of file, read first 10 bytes and check if an ID3v2 header */
-	if (lseek(fd, 0, SEEK_SET) >= 0 && read(fd, id3v2_header, 10) >= 0) {
-		if (memcmp(id3v2_header, "ID3", 3) == 0) {
+	if (lseek(fd, 0, SEEK_SET) >= 0 && (n = read(fd, id3v2_header, sizeof(id3v2_header))) >= 0) {
+		if (n == (ssize_t)sizeof(id3v2_header) &&
+		    memcmp(id3v2_header, "ID3", 3) == 0 &&
+		    !(id3v2_header[6] & 0x80) && !(id3v2_header[7] & 0x80) &&
+		    !(id3v2_header[8] & 0x80) && !(id3v2_header[9] & 0x80)) {
 			/* ID3V2 uses synchsafe integers hence this bitmanipulation.
 			 * Reference: http://www.id3.org/id3v2.4.0-structure.txt
 			 */
-			result = (id3v2_header[6] << 21) + \
-				 (id3v2_header[7] << 14) + \
-				 (id3v2_header[8] << 7) + \
-				 id3v2_header[9] + \
-				 + 10;
+			unsigned int tag_size =
+				((unsigned int)id3v2_header[6] << 21) |
+				((unsigned int)id3v2_header[7] << 14) |
+				((unsigned int)id3v2_header[8] << 7) |
+				(unsigned int)id3v2_header[9];
+			tag_size += 10U;
 			/* check for footer which adds 10 bytes */
 			if (id3v2_header[5] & 16) {
-				result += 10;
+				tag_size += 10U;
 			}
+			result = (int)tag_size;
 		} else {
 			result = 0;
 		}
