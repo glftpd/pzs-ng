@@ -472,15 +472,17 @@ namespace eval ::ngBot {
 			set section [${ns}::getsectionname $path]
 
 			# Replace messages with custom messages
-			foreach name [lsort -integer [array names msgreplace]] {
-				set value [split $msgreplace($name) ":"]
-				if {[string equal $event [lindex $value 0]]} {
-					if {[string match -nocase [lindex $value 1] $path]} {
-						set newevent [lindex $value 2]
+			if {[array size msgreplace] > 0} {
+				foreach name [lsort -integer [array names msgreplace]] {
+					set value [split $msgreplace($name) ":"]
+					if {[string equal $event [lindex $value 0]]} {
+						if {[string match -nocase [lindex $value 1] $path]} {
+							set newevent [lindex $value 2]
+						}
 					}
 				}
+				if {[info exists newevent]} { set event $newevent; unset newevent }
 			}
-			if {[info exists newevent]} { set event $newevent; unset newevent }
 		} elseif {[lsearch -exact $msgtypes(DEFAULT) $event] != -1} {
 			set section $defaultsection
 		} else {
@@ -492,6 +494,7 @@ namespace eval ::ngBot {
 
 		## Run pre-event hooks even when the default announce is disabled
 		## (e.g. DeluserBan on DELUSER/PURGED, Blow on SETTOPIC).
+		set blocked -1
 		if {[${ns}::eventhandler precommand $event [list $section $line]]} {
 			if {!$disabled} {
 				if {![info exists variables($event)]} {
@@ -499,7 +502,8 @@ namespace eval ::ngBot {
 					set event $defaultsection
 				}
 
-				if {![${ns}::eventcheck $section $event]} {
+				set blocked [${ns}::eventcheck $section $event]
+				if {!$blocked} {
 					${ns}::sndall $event $section [${ns}::ng_format $event $section $line]
 				}
 			} else {
@@ -509,8 +513,13 @@ namespace eval ::ngBot {
 			${ns}::debug "Default announce skipped, \"$event\" pre-command script returned false."
 		}
 
-		if {!$disabled && ![${ns}::eventcheck $section $event]} {
-			${ns}::eventhandler postcommand $event [list $section $line]
+		if {!$disabled} {
+			if {$blocked == -1} {
+				set blocked [${ns}::eventcheck $section $event]
+			}
+			if {!$blocked} {
+				${ns}::eventhandler postcommand $event [list $section $line]
+			}
 		}
 	}
 
@@ -628,23 +637,30 @@ namespace eval ::ngBot {
 		foreach vari $vars {
 			if {[llength $vari] > 1} {
 				set cnt2 0
-				set cnt3 1
+				set nfields [llength $vari]
 				set values [lindex $line $cnt]
+				set loopTmpl $announce(${event}_LOOP${loop})
 				set output2 ""
+				set item ""
 				foreach value $values {
 					if {$cnt2 == 0} {
-						append output2 "$announce(${event}_LOOP${loop})"
+						set item $loopTmpl
 					}
-					if {[string match "*speed" [lindex $vari $cnt2]]} {
-						set output2 [${ns}::replacevar $output2 [lindex $vari $cnt2] [${ns}::format_speed $value $section]]
+					set vname [lindex $vari $cnt2]
+					if {[string match "*speed" $vname]} {
+						set item [${ns}::replacevar $item $vname [${ns}::format_speed $value $section]]
 					} else {
-						set output2 [${ns}::replacevar $output2 [lindex $vari $cnt2] $value]
+						set item [${ns}::replacevar $item $vname $value]
 					}
 					incr cnt2
-					if {[string equal "" [lindex $vari $cnt2]]} {
-						incr cnt3
+					if {$cnt2 >= $nfields} {
+						append output2 $item
+						set item ""
 						set cnt2 0
 					}
+				}
+				if {$item ne ""} {
+					append output2 $item
 				}
 				set output2 [${ns}::replacevar $output2 "%section" $section]
 				set output2 [${ns}::replacevar $output2 "%sitename" $sitename]
@@ -808,8 +824,10 @@ namespace eval ::ngBot {
 	}
 
 	proc trimtail {strsrc strrm} {
-		if { [expr [string length $strsrc] - [string length $strrm]] == [string last $strrm $strsrc] } {
-			return [string range $strsrc 0 [expr [string length $strsrc] - [string length $strrm] - 1]]
+		set slen [string length $strsrc]
+		set rlen [string length $strrm]
+		if {[expr {$slen - $rlen}] == [string last $strrm $strsrc]} {
+			return [string range $strsrc 0 [expr {$slen - $rlen - 1}]]
 		}
 		return $strsrc
 	}
@@ -822,6 +840,8 @@ namespace eval ::ngBot {
 		variable ns
 		variable chanlist
 		variable redirect
+		variable splitter
+		variable disable
 
 		if {[info exists redirect($event)]} {
 			set channels $redirect($event)
@@ -832,8 +852,18 @@ namespace eval ::ngBot {
 			putlog "\[ngBot\] Error :: \"chanlist($section)\" not defined in the config."
 			return
 		}
+		if {[info exists disable($section)] && $disable($section) == 1} {
+			return
+		}
+		## Format theme codes once instead of repeating per target channel.
+		set rendered {}
+		foreach line [split $text $splitter(CHAR)] {
+			lappend rendered [${ns}::themereplace $line $section]
+		}
 		foreach chan $channels {
-			${ns}::sndone $chan $text $section
+			foreach line $rendered {
+				putquick "PRIVMSG $chan :$line"
+			}
 		}
 	}
 
@@ -1469,7 +1499,7 @@ namespace eval ::ngBot {
 				set tmpPadString $padString
 				regsub -all {\003\d\d} $tmpPadString {} tmpPadString
 				set tmpPadString [string map {\002 "" \003 "" \037 ""} $tmpPadString]
-				incr padLength [expr [string length $padString] - [string length $tmpPadString]]
+				incr padLength [expr {[string length $padString] - [string length $tmpPadString]}]
 
 				if {[string length $padString] >= $padLength} {
 					set paddedString $padString
@@ -1478,7 +1508,7 @@ namespace eval ::ngBot {
 				} elseif {$padOp == "r"} {
 					set paddedString [format "%*s" $padLength $padString]
 				} elseif {$padOp == "m"} {
-					set paddedString [format "%*s%s" [expr ($padLength - [string length $padString]) / 2] "" $padString]
+					set paddedString [format "%*s%s" [expr {($padLength - [string length $padString]) / 2}] "" $padString]
 					set paddedString [format "%-*s" $padLength $paddedString]
 				}
 

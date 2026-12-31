@@ -241,8 +241,18 @@ namespace eval ::ngBot::module::glftpd {
 	proc gluserids {} {
 		variable np
 		variable ${np}::location
+		variable cached_userids
+		variable cached_userids_sig
+
+		set p $location(PASSWD)
+		if {![catch {file stat $p st}]} {
+			set sig "$p:$st(mtime):$st(size)"
+			if {[info exists cached_userids_sig] && $cached_userids_sig eq $sig} {
+				return $cached_userids
+			}
+		}
 		set userlist {}
-		if {![catch {set fh [open $location(PASSWD) r]} error]} {
+		if {![catch {set fh [open $p r]} error]} {
 			while {![eof $fh]} {
 				## user:password:uid:gid:date:homedir:irrelevant
 				set line [split [gets $fh] ":"]
@@ -250,6 +260,10 @@ namespace eval ::ngBot::module::glftpd {
 				lappend userlist [lindex $line 2] [lindex $line 0]
 			}
 			close $fh
+			if {[info exists sig]} {
+				set cached_userids $userlist
+				set cached_userids_sig $sig
+			}
 		} else {
 			putlog "\[ngBot\] Error :: Could not open passwd ($error)."
 		}
@@ -259,8 +273,18 @@ namespace eval ::ngBot::module::glftpd {
 	proc glgroupids {} {
 		variable np
 		variable ${np}::location
+		variable cached_groupids
+		variable cached_groupids_sig
+
+		set p $location(GROUP)
+		if {![catch {file stat $p st}]} {
+			set sig "$p:$st(mtime):$st(size)"
+			if {[info exists cached_groupids_sig] && $cached_groupids_sig eq $sig} {
+				return $cached_groupids
+			}
+		}
 		set grouplist {}
-		if {![catch {set fh [open $location(GROUP) r]} error]} {
+		if {![catch {set fh [open $p r]} error]} {
 			while {![eof $fh]} {
 				## group:description:gid:irrelevant
 				set line [split [gets $fh] ":"]
@@ -268,6 +292,10 @@ namespace eval ::ngBot::module::glftpd {
 				lappend grouplist [lindex $line 2] [lindex $line 0]
 			}
 			close $fh
+			if {[info exists sig]} {
+				set cached_groupids $grouplist
+				set cached_groupids_sig $sig
+			}
 		} else {
 			putlog "\[ngBot\] Error :: Could not open group ($error)."
 		}
@@ -905,10 +933,10 @@ namespace eval ::ngBot::module::glftpd {
 
 		if {![${np}::eventhandler precommand INVITEUSER [list $nick $user $group $flags]]} {return 0}
 
-		## Invite the user to the defined channels.
+		## Invite the user to the defined channels (evaluate rights once).
 		set invited 0
-		foreach chan $invite_channels {
-			if {[${ns}::rightscheck $invite_channels_rights $user $group $flags]} {
+		if {[llength $invite_channels] > 0 && [${ns}::rightscheck $invite_channels_rights $user $group $flags]} {
+			foreach chan $invite_channels {
 				if {[${ns}::invitechan $nick $chan]} { incr invited }
 			}
 		}

@@ -293,17 +293,32 @@ namespace eval ::ngBot::plugin::Blow {
 		variable blowkey
 		variable mainChan
 
-		set names [array names blowkey]
-		# Old configs had example blowkeys as blowkey("#chan1") etc, accommodate for this.
-		if {[set index [lsearch -regexp $names "(?i)^\"?[reEscape $target]\"?$"]] == -1} {
-			if {![string equal $mainChan ""] && [info exists blowkey($mainChan)] && ![IsTrue $keyx]} {
-				return $blowkey($mainChan)
-			}
-
-			return
+		set ltarget [string tolower [string trim $target "\""]]
+		if {[info exists blowkey($ltarget)]} {
+			return $blowkey($ltarget)
+		}
+		if {[info exists blowkey($target)]} {
+			return $blowkey($target)
 		}
 
-		return $blowkey([lindex $names $index])
+		# Fallback for legacy configs with mixed-case or quoted keys added after init.
+		foreach k [array names blowkey] {
+			if {[string equal [string tolower [string trim $k "\""]] $ltarget]} {
+				return $blowkey($k)
+			}
+		}
+
+		if {![string equal $mainChan ""] && ![IsTrue $keyx]} {
+			if {[info exists blowkey($mainChan)]} {
+				return $blowkey($mainChan)
+			}
+			set lmain [string tolower [string trim $mainChan "\""]]
+			if {[info exists blowkey($lmain)]} {
+				return $blowkey($lmain)
+			}
+		}
+
+		return
 	}
 
 	####
@@ -314,8 +329,15 @@ namespace eval ::ngBot::plugin::Blow {
 	proc matchChan {target} {
 		variable blowkey
 
-		# Old configs had example blowkeys as blowkey("#chan1") etc, accommodate for this.
-		if {[lsearch -regexp [array names blowkey] "(?i)^\"?[reEscape $target]\"?$"] != -1} { return 1 }
+		set ltarget [string tolower [string trim $target "\""]]
+		if {[info exists blowkey($ltarget)] || [info exists blowkey($target)]} {
+			return 1
+		}
+		foreach k [array names blowkey] {
+			if {[string equal [string tolower [string trim $k "\""]] $ltarget]} {
+				return 1
+			}
+		}
 
 		return 0
 	}
@@ -830,41 +852,52 @@ namespace eval ::ngBot::plugin::Blow {
 		}
 
 		set tmp [split [decrypt $key $text]]
+		set firstword [lindex $tmp 0]
+		set fulltext [join $tmp]
 		# From the eggdrop server help: "exclusive-binds:
 		#   This setting configures PUBM and MSGM binds to be exclusive of PUB and MSG binds."
 		set mExecuted 0
 		##${ns}::Debug "received encrypted message: $tmp"
 		foreach bindtype $bind {
+			set ismask [expr {[string equal $bindtype "pubm"] || [string equal $bindtype "msgm"]}]
+			if {!$ismask && $mExecuted} {
+				continue
+			}
 			foreach item [binds $bindtype] {
-				if {[string equal [lindex $item 2] "+OK"]} {
+				set lastbind [lindex $item 2]
+				if {[string equal $lastbind "+OK"]} {
+					continue
+				}
+				if {!$ismask && ![string equal $lastbind $firstword]} {
 					continue
 				}
 				if {![string equal [lindex $item 1] "-|-"] && ![matchattr $handle [lindex $item 1] $target]} {
 					continue
 				}
-				set blowEncryptedMessage 1
-				set lastbind [lindex $item 2]
 				set targchan "*"
-				if {[string equal "$bindtype" "pubm"]} {
-					set targchan [lindex "$lastbind" 0]
-					if {[string equal "$targchan" "%"]} {
+				if {[string equal $bindtype "pubm"]} {
+					set targchan [lindex $lastbind 0]
+					if {[string equal $targchan "%"]} {
 						set targchan "*"
 					}
-					set lastbind [lrange "$lastbind" 1 end]
+					set lastbind [lrange $lastbind 1 end]
 				}
 				## execute bound proc
-				if {[string match "$targchan" "$target"]} {
-					if {([string equal "$bindtype" "pubm"] || [string equal "$bindtype" "msgm"])&&
-					    [regexp "[string map {\\* .* \\? . \\% \\S* \\~ \\s+} "[reEscape "[join $lastbind]"]"]" "[join $tmp]"]} {
+				if {[string match $targchan $target]} {
+					if {$ismask &&
+					    [regexp "[string map {\\* .* \\? . \\% \\S* \\~ \\s+} "[reEscape "[join $lastbind]"]"]" $fulltext]} {
+						set blowEncryptedMessage 1
 						if {[info exists exclusive-binds] && ${::exclusive-binds}} {
 							set mExecuted 1
 						}
 						if {$ispub} {
-							eval [lindex $item 4] \$nick \$uhost \$handle \$target {[join $tmp]}
+							eval [lindex $item 4] \$nick \$uhost \$handle \$target {$fulltext}
 						} else {
-							eval [lindex $item 4] \$nick \$uhost \$handle {[join $tmp]}
+							eval [lindex $item 4] \$nick \$uhost \$handle {$fulltext}
 						}
-					} elseif {!$mExecuted && [string equal "$lastbind" [lindex $tmp 0]]} {
+						unset -nocomplain blowEncryptedMessage
+					} elseif {!$ismask && !$mExecuted} {
+						set blowEncryptedMessage 1
 						# Use "eval" to expand the callback script, for example:
 						# bind pub -|- !something [list PubCommand MyEvent]
 						# proc PubCommand {event nick uhost handle chan text} {...}
@@ -873,9 +906,9 @@ namespace eval ::ngBot::plugin::Blow {
 						} else {
 							eval [lindex $item 4] \$nick \$uhost \$handle {[join [lrange $tmp 1 end]]}
 						}
+						unset -nocomplain blowEncryptedMessage
 					}
 				}
-				unset blowEncryptedMessage
 			}
 		}
 	}
@@ -993,18 +1026,22 @@ namespace eval ::ngBot::plugin::Blow {
 		variable allowUnencrypted
 
 		# Only allow valid procs to be called.
-		if {[lsearch -regexp [list "quick" "serv" "help"] "(?i)^$type$"] == -1} { return }
+		switch -nocase -- $type {
+			quick - serv - help {}
+			default { return }
+		}
 
 		set ltext [split $text]
 		set target [lindex $ltext 1]
 		set ltarget [string tolower $target]
 		set key [${ns}::getKey $target]
+		set encThis [IsTrue [${ns}::encryptThis $text]]
 
 		# Key exchange is turned on, message is not being sent to a channel,
 		# we're supposed to encrypt this type of message and there isnt
 		# already a key for this target.
-		if {[IsTrue $keyx] && [regexp -- {^[^&#]} $target] && \
-			[IsTrue [${ns}::encryptThis $text]] && ![IsTrue [${ns}::matchChan $target]]} {
+		if {[IsTrue $keyx] && $encThis && [string length $target] > 0 && \
+			[string index $target 0] ne "#" && [string index $target 0] ne "&" && [string equal $key ""]} {
 			 # Initiate if we haven't already.
 			if {![info exists blowinit($ltarget)]} {
 				# Will set blowinit($ltarget)
@@ -1012,7 +1049,7 @@ namespace eval ::ngBot::plugin::Blow {
 			}
 		}
 
-		if {[IsTrue [${ns}::encryptThis $text]]} {
+		if {$encThis} {
 			if {![string equal $key ""] || [info exists blowinit($ltarget)]} {
 				## we have to encrypt this
 				set command [lindex $ltext 0]
@@ -1083,6 +1120,15 @@ namespace eval ::ngBot::plugin::Blow {
 		return 1
 	}
 
+	proc keyx_quit {nick uhost handle chan {text ""}} {
+		variable blowkey
+		variable keyxstyle
+		variable blowinit
+
+		set lnick [string tolower $nick]
+		unset -nocomplain blowkey($lnick) blowkey($nick) keyxstyle($lnick) blowinit($lnick)
+	}
+
 	####
 	# Blow::Init
 	#
@@ -1092,6 +1138,8 @@ namespace eval ::ngBot::plugin::Blow {
 		variable ns
 		variable np
 		variable keyx
+		variable blowkey
+		variable mainChan
 		variable blowso
 		variable fishpy
 		variable events
@@ -1163,6 +1211,18 @@ namespace eval ::ngBot::plugin::Blow {
 			lappend msgtypes(DEFAULT) "$event"
 		}
 
+		## Normalize legacy blowkey("#chan") / mixed-case keys for O(1) lookup.
+		foreach k [array names blowkey] {
+			set lk [string tolower [string trim $k "\""]]
+			if {$k ne $lk} {
+				set blowkey($lk) $blowkey($k)
+				unset blowkey($k)
+			}
+		}
+		if {[info exists mainChan] && $mainChan ne ""} {
+			set mainChan [string tolower [string trim $mainChan "\""]]
+		}
+
 		## Initialize our encrypted incoming handler
 		## Binds to input from irc
 		bind pub - +OK ${ns}::encryptedIncomingHandler
@@ -1170,6 +1230,7 @@ namespace eval ::ngBot::plugin::Blow {
 		bind raw - PRIVMSG ${ns}::unencryptedIncomingHandler
 		if {[IsTrue $keyx]} {
 			bind nick - * ${ns}::keyx_nick
+			bind sign - * ${ns}::keyx_quit
 			bind notc - "DH1080_INIT *" ${ns}::keyx_bind
 			bind notc - "DH1080_FINISH *" ${ns}::keyx_bind
 			bind notc - "DH1080_INIT_cbc *" ${ns}::keyx_bind
@@ -1231,6 +1292,7 @@ namespace eval ::ngBot::plugin::Blow {
 		catch {unbind raw - PRIVMSG ${ns}::unencryptedIncomingHandler}
 		if {[IsTrue $keyx]} {
 			catch {unbind nick - * ${ns}::keyx_nick}
+			catch {unbind sign - * ${ns}::keyx_quit}
 			catch {unbind notc - "DH1080_INIT *" ${ns}::keyx_bind}
 			catch {unbind notc - "DH1080_FINISH *" ${ns}::keyx_bind}
 			catch {unbind notc - "DH1080_INIT_cbc *" ${ns}::keyx_bind}

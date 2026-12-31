@@ -181,19 +181,19 @@ namespace eval ::ngBot::plugin::PreTime {
 	variable mysql
         if {![string equal "NEWDIR" $event]} {return 1}
 
-        ## Check if mysql server is still around
-        if {![::mysql::ping $mysql(handle)]} {
-            Error "MySQL server is gone and unable to re-connect. Skipping pre-time!"
-            return 1
-        }
-
         ## Log Data:
         ## NEWDIR - path user group tagline
         set release [file tail [lindex $logData 0]]
 
-        ## Check the release directory is ignored.
+        ## Check if the release directory is ignored before touching MySQL.
         foreach ignore $ignoreDirs {
             if {[string match -nocase $ignore $release]} {return 1}
+        }
+
+        ## Check if mysql server is still around
+        if {![::mysql::ping $mysql(handle)]} {
+            Error "MySQL server is gone and unable to re-connect. Skipping pre-time!"
+            return 1
         }
 
         if {[${ns}::LookUp $release preTime]} {

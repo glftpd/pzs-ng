@@ -93,10 +93,12 @@ namespace eval ::ngBot::plugin::NickDb {
             return -code -1
         }
 
-        ## Create the Ftp table
+        ## Create the Ftp table and case-insensitive index on ircUser
         if {![db eval {SELECT count(*) FROM sqlite_master WHERE name='UserNames' AND type='table'}]} {
             db eval {CREATE TABLE UserNames (time INT, ircUser TEXT, ftpUser TEXT UNIQUE)}
         }
+        db eval {CREATE INDEX IF NOT EXISTS idx_usernames_ircuser ON UserNames (ircUser COLLATE NOCASE)}
+        catch {db eval {PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL}}
         db function StrCaseEq {string equal -nocase}
 
         ## Register the event handler.
@@ -179,7 +181,9 @@ namespace eval ::ngBot::plugin::NickDb {
     # Update the ircNick column when a user changes their nickname.
     #
     proc NickChange {nick host handle channel newNick} {
-        db eval {UPDATE UserNames SET ircUser=$newNick WHERE StrCaseEq(ircUser,$nick)}
+        if {[db exists {SELECT 1 FROM UserNames WHERE ircUser=$nick COLLATE NOCASE}]} {
+            db eval {UPDATE UserNames SET ircUser=$newNick WHERE ircUser=$nick COLLATE NOCASE}
+        }
         return
     }
 
@@ -189,7 +193,9 @@ namespace eval ::ngBot::plugin::NickDb {
     # Forget a nick when its user is gone.
     #
     proc Quit {nick host handle channel {reason ""}} {
-        db eval {DELETE FROM UserNames WHERE StrCaseEq(ircUser,$nick)}
+        if {[db exists {SELECT 1 FROM UserNames WHERE ircUser=$nick COLLATE NOCASE}]} {
+            db eval {DELETE FROM UserNames WHERE ircUser=$nick COLLATE NOCASE}
+        }
         return
     }
 
@@ -227,6 +233,6 @@ namespace eval ::ngBot::plugin::NickDb {
     #
     proc GetFtpUser {ircUser} {
         ## IRC user names are case-insensitive.
-        return [lindex [db eval {SELECT ftpUser FROM UserNames WHERE StrCaseEq(ircUser,$ircUser) ORDER BY time DESC LIMIT 1}] 0]
+        return [lindex [db eval {SELECT ftpUser FROM UserNames WHERE ircUser=$ircUser COLLATE NOCASE ORDER BY time DESC LIMIT 1}] 0]
     }
 }

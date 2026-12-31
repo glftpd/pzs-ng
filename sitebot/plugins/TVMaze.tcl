@@ -169,6 +169,9 @@ namespace eval ::ngBot::plugin::TVMaze {
 				${ns}::Error "\"tls\" package not found, unloading script."
 				return -code -1
 			}
+			::http::config -useragent $tvmaze(useragent)
+			::http::register https 443 [list ::tls::socket -autoservername true]
+			set tvmaze(_http_ready) 1
 		}
 
 		set variables(TVMAZE-MSGFULL) "%tvmaze_show_name %tvmaze_show_id %tvmaze_show_genres %tvmaze_show_country %tvmaze_show_network %tvmaze_show_status %tvmaze_show_latest_title %tvmaze_show_latest_episode %tvmaze_show_latest_airdate %tvmaze_show_next_title %tvmaze_show_next_episode %tvmaze_show_next_airdate %tvmaze_show_url %tvmaze_show_type %tvmaze_show_premiered %tvmaze_show_started %tvmaze_show_ended %tvmaze_show_airtime %tvmaze_show_runtime %tvmaze_show_rating %tvmaze_episode_url %tvmaze_episode_season_episode %tvmaze_episode_season %tvmaze_episode_number %tvmaze_episode_original_airdate %tvmaze_episode_title"
@@ -544,8 +547,11 @@ namespace eval ::ngBot::plugin::TVMaze {
 					set uri "$uri[::http::formatQuery $query]"
 				}
 			}
-			::http::config -useragent $tvmaze(useragent)
-			::http::register https 443 [list ::tls::socket -autoservername true]
+			if {![info exists tvmaze(_http_ready)]} {
+				::http::config -useragent $tvmaze(useragent)
+				::http::register https 443 [list ::tls::socket -autoservername true]
+				set tvmaze(_http_ready) 1
+			}
 			set token [::http::geturl "$uri" -timeout $tvmaze(timeout)]
 
 			## The token holds the whole reply and stays in memory until cleaned up.
