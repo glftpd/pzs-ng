@@ -474,30 +474,52 @@ space_to_dot(char *s)
 void 
 unlink_missing(char *s)
 {
-	char		t[NAME_MAX];
-	char		*match;
-	DIR		*dir;
+	char		missing[NAMEMAX + 8], bad[NAMEMAX + 4];
+	int		need_missing, need_bad;
 
-	snprintf(t, NAME_MAX, "%s-missing", s);
-	unlink(t);
+	snprintf(missing, sizeof(missing), "%s-missing", s);
+	need_missing = (unlink(missing) != 0);
 #if (sfv_cleanup_lowercase)
-	strtolower(t);
-	unlink(t);
+	if (need_missing) {
+		strtolower(missing);
+		need_missing = (unlink(missing) != 0);
+	}
 #endif
-	dir = opendir(".");
-	if ((match = findfile(dir, t)))
-		unlink(match);
 
-	snprintf(t, NAME_MAX, "%s.bad", s);
-	unlink(t);
+	snprintf(bad, sizeof(bad), "%s.bad", s);
+	need_bad = (unlink(bad) != 0);
 #if (sfv_cleanup_lowercase)
-	strtolower(t);
-	unlink(t);
+	if (need_bad) {
+		strtolower(bad);
+		need_bad = (unlink(bad) != 0);
+	}
 #endif
-	if ((match = findfile(dir, t)))
-		unlink(match);
-	if (dir)
-		closedir(dir);
+
+#if (sfv_lenient || sfv_cleanup_lowercase)
+	if (need_missing || need_bad) {
+		DIR		*dir = opendir(".");
+		struct dirent	*dp;
+		size_t		mlen = strlen(missing);
+		size_t		blen = strlen(bad);
+
+		while (dir && (need_missing || need_bad) && (dp = readdir(dir))) {
+			size_t dlen = strlen(dp->d_name);
+
+			if (need_missing && dlen == mlen && lenient_compare(dp->d_name, missing)) {
+				unlink(dp->d_name);
+				need_missing = 0;
+			} else if (need_bad && dlen == blen && lenient_compare(dp->d_name, bad)) {
+				unlink(dp->d_name);
+				need_bad = 0;
+			}
+		}
+		if (dir)
+			closedir(dir);
+	}
+#else
+	(void)need_missing;
+	(void)need_bad;
+#endif
 }
 
 /*
