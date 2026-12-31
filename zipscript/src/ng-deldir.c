@@ -245,7 +245,7 @@ main(int argc, char *argv[])
 			return 1;
 		}
 
-		if (chmod(dirlog, 0666))
+		if (fchmod(fileno(fp), 0666))
 			printf("WARNING: Failed to chmod %s: %s\n", dirlog, strerror(errno));
 
 		if (unlink(data2) != 0) {

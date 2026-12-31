@@ -465,10 +465,10 @@ main(int argc, char **argv)
 	g.ui = ng_realloc2(g.ui, sizeof(struct USERINFO *) * ng_max_racers, 1, 1, 1);
 	g.gi = ng_realloc2(g.gi, sizeof(struct GROUPINFO *) * ng_max_racers, 1, 1, 1);
 	d_log("zipscript-c: Copying data g.l into memory\n");
-	sprintf(g.l.sfv, storage "/%s/sfvdata", g.l.path);
-	sprintf(g.l.sfvbackup, storage "/%s/sfvbackup", g.l.path);
-	sprintf(g.l.leader, storage "/%s/leader", g.l.path);
-	sprintf(g.l.race, storage "/%s/racedata", g.l.path);
+	snprintf(g.l.sfv, (size_t)n, storage "/%s/sfvdata", g.l.path);
+	snprintf(g.l.sfvbackup, (size_t)n, storage "/%s/sfvbackup", g.l.path);
+	snprintf(g.l.leader, (size_t)n, storage "/%s/leader", g.l.path);
+	snprintf(g.l.race, (size_t)n, storage "/%s/racedata", g.l.path);
 	g.v.file.compression_method = '5';
 	g.v.user.pos = 0;
 	sprintf(g.v.misc.old_leader, "none");

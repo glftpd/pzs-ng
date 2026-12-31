@@ -228,7 +228,7 @@ main(int argc, char *argv[])
 			return 1;
 		}
 
-		if (chmod(dupefile, 0666))
+		if (fchmod(fileno(fp), 0666))
 			printf("WARNING: Failed to chmod %s: %s\n", dupefile, strerror(errno));
 
 		if (unlink(data2) != 0) {

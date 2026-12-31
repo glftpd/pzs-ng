@@ -99,7 +99,7 @@ main(int argc, char *argv[])
 	}
 
 	if (((int)strlen(argv[9]) < PATH_MAX) && (new_user >= 0) && (new_user < 65536) && (new_group >= 0) && (new_group < 65535)) {
-		sprintf(my_path, "%s", argv[9]);
+		snprintf(my_path, sizeof(my_path), "%s", argv[9]);
 	} else {
 		printf("%s - Error in argument(s)\n", argv[0]);
 		return 1;
@@ -359,21 +359,21 @@ get_gluid(char *passwdfile, char *user_name)
 	}
 
 	for (i = 0; i < f_size; i++) {
-		if (f_buf[i] == '\n' || i == f_size) {
+		if (f_buf[i] == '\n') {
 			f_buf[i] = 0;
 			m = l_start;
-			while (f_buf[m] != ':' && m < i)
+			while (m < i && f_buf[m] != ':')
 				m++;
 			if (m != l_start) {
 				f_buf[m] = 0;
 				u_name = f_buf + l_start;
 				m = i;
 				for (l = 0; l < 4; l++) {
-					while (f_buf[m] != ':' && m > l_start)
+					while (m > l_start && f_buf[m] != ':')
 						m--;
 					f_buf[m] = 0;
 				}
-				while (f_buf[m] != ':' && m > l_start)
+				while (m > l_start && f_buf[m] != ':')
 					m--;
 #if (change_spaces_to_underscore_in_ng_chown)
 				if ((m != i) && !strcmp(u_name, u_modname)) {
@@ -427,19 +427,19 @@ get_glgid(char *groupfile, char *group_name)
 	}
 
 	for (i = 0; i < f_size; i++) {
-		if (f_buf[i] == '\n' || i == f_size) {
+		if (f_buf[i] == '\n') {
 			f_buf[i] = 0;
 			m = l_start;
-			while (f_buf[m] != ':' && m < i)
+			while (m < i && f_buf[m] != ':')
 				m++;
 			if (m != l_start) {
 				f_buf[m] = 0;
 				g_name = f_buf + l_start;
 				m = i;
-				while (f_buf[m] != ':' && m > l_start)
+				while (m > l_start && f_buf[m] != ':')
 					m--;
 				f_buf[m] = 0;
-				while (f_buf[m] != ':' && m > l_start)
+				while (m > l_start && f_buf[m] != ':')
 					m--;
 #if (change_spaces_to_underscore_in_ng_chown)
 				if ((m != i) && !strcmp(g_name, g_modname)){

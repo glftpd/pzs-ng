@@ -619,12 +619,13 @@ readconfig(char *arg)
 		snprintf(tmp, n + 14, "%.*s/sitewho.conf", n, arg);
 	}
 
-	if (stat(tmp, &filestat) == -1 || filestat.st_size <= 0) {
+	if ((cfgfile = fopen(tmp, "r")) == NULL) {
 		printf("Config file does not exist (%s)\n", tmp);
 		exit(0);
 	}
-	if ((cfgfile = fopen(tmp, "r")) == NULL) {
-		printf("Failed to open %s: %s\n", tmp, strerror(errno));
+	if (fstat(fileno(cfgfile), &filestat) == -1 || filestat.st_size <= 0) {
+		printf("Config file does not exist (%s)\n", tmp);
+		fclose(cfgfile);
 		exit(0);
 	}
 	if ((buf = malloc(filestat.st_size)) == NULL) {
@@ -862,17 +863,17 @@ buffer_groups(char *groupfile, int setfree)
 		if (f_buf[n] == '\n') {
 			f_buf[n] = 0;
 			m = l_start;
-			while (f_buf[m] != ':' && m < n)
+			while (m < n && f_buf[m] != ':')
 				m++;
 			if (m != l_start) {
 				f_buf[m] = 0;
 				g_name = f_buf + l_start;
 				g_n_size = m - l_start;
 				m = n;
-				while (f_buf[m] != ':' && m > l_start)
+				while (m > l_start && f_buf[m] != ':')
 					m--;
 				f_buf[m] = 0;
-				while (f_buf[m] != ':' && m > l_start)
+				while (m > l_start && f_buf[m] != ':')
 					m--;
 				if (m != n && groups < GROUPS) {
 					g_id = atoi(f_buf + m + 1);

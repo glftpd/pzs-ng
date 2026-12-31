@@ -183,6 +183,7 @@ def send_irc_notification(host: str, port: int, use_ssl: bool, channel_specs: li
     try:
         if use_ssl:
             ctx = ssl.create_default_context()
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
             sock = ctx.wrap_socket(raw_sock, server_hostname=host)

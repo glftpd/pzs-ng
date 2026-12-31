@@ -405,8 +405,12 @@ get_first_filename_from_sfvdata(const char *sfvdatafile)
 	}
 	fclose(sfvfile);
 
-	firstfile = ng_malloc((strlen(sd.fname) + 1), 0, 1);
-	strcpy(firstfile, sd.fname);
+	sd.fname[NAMEMAX - 1] = '\0';
+	{
+		size_t len = strlen(sd.fname) + 1;
+		firstfile = ng_malloc(len, 0, 1);
+		memcpy(firstfile, sd.fname, len);
+	}
 
 	return firstfile;
 }

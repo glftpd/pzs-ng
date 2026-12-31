@@ -68,7 +68,9 @@ vd_log(const char *fmt, va_list ap)
 #endif
 
 	if ((file = fopen(debugname, "a+"))) {
-		fprintf(file, "%.24s - %.6d - %s - ", ctime(&timenow), getpid(), NG_VERSION);
+		char timebuf[32] = "";
+		ctime_r(&timenow, timebuf);
+		fprintf(file, "%.24s - %.6d - %s - ", timebuf, getpid(), NG_VERSION);
 		vfprintf(file, fmt, ap);
 		fclose(file);
 #if ( debug_announce == TRUE)
@@ -1460,13 +1462,13 @@ buffer_groups(char *groupfile, int setfree)
 		return 0;
 	}
 
-	f = open(groupfile, O_NONBLOCK);
+	f = open(groupfile, O_RDONLY | O_NONBLOCK);
 	if (f == -1) {
 	    d_log("buffer_groups: open(%s) failed: %s\n", groupfile, strerror(errno));
 	    return 0;
 	}
 
-	if (fstat(f, &fileinfo) == -1) {
+	if (fstat(f, &fileinfo) == -1 || fileinfo.st_size <= 0) {
 	    d_log("buffer_groups: fstat(%s) failed: %s\n", groupfile, strerror(errno));
 	    close(f);
 	    return 0;
@@ -1474,7 +1476,7 @@ buffer_groups(char *groupfile, int setfree)
 	f_buf = ng_realloc2(f_buf, fileinfo.st_size, 1, 1, 1);
 
 	f_buf_len = read(f, f_buf, fileinfo.st_size);
-	if (f_buf_len == -1) {
+	if (f_buf_len <= 0) {
 	    d_log("buffer_groups: read(%s) failed: %s\n", groupfile, strerror(errno));
 	    ng_free(f_buf);
 	    close(f);
@@ -1484,29 +1486,35 @@ buffer_groups(char *groupfile, int setfree)
 	for (n = 0; n < f_buf_len; n++)
 		if (f_buf[n] == '\n')
 			GROUPS++;
+	if (GROUPS <= 0) {
+		close(f);
+		ng_free(f_buf);
+		return 0;
+	}
 	group = ng_realloc2(group, GROUPS * sizeof(struct GROUP *), 1, 1, 1);
 
 	for (n = 0; n < f_buf_len; n++) {
-		if (f_buf[n] == '\n' || n == f_buf_len) {
+		if (f_buf[n] == '\n') {
 			f_buf[n] = 0;
 			m = l_start;
-			while (f_buf[m] != ':' && m < n)
+			while (m < n && f_buf[m] != ':')
 				m++;
 			if (m != l_start) {
 				f_buf[m] = 0;
 				g_name = f_buf + l_start;
 				g_n_size = m - l_start;
 				m = n;
-				while (f_buf[m] != ':' && m > l_start)
+				while (m > l_start && f_buf[m] != ':')
 					m--;
 				f_buf[m] = 0;
-				while (f_buf[m] != ':' && m > l_start)
+				while (m > l_start && f_buf[m] != ':')
 					m--;
-				if (m != n) {
+				if (m != n && num_groups < GROUPS) {
 					g_id = strtol(f_buf + m + 1, NULL, 10);
 					group[num_groups] = ng_realloc2(group[num_groups], sizeof(struct GROUP), 1, 1, 1);
 					group[num_groups]->name = ng_realloc2(group[num_groups]->name, g_n_size + 1, 1, 1, 1);
-					strcpy(group[num_groups]->name, g_name);
+					memcpy(group[num_groups]->name, g_name, g_n_size);
+					group[num_groups]->name[g_n_size] = '\0';
 					group[num_groups]->id = g_id;
 					num_groups++;
 				}
@@ -1540,13 +1548,13 @@ buffer_users(char *passwdfile, int setfree)
 		return 0;
 	}
 
-	f = open(passwdfile, O_NONBLOCK);
+	f = open(passwdfile, O_RDONLY | O_NONBLOCK);
 	if (f == -1) {
 	    d_log("buffer_users: open(%s) failed: %s\n", passwdfile, strerror(errno));
 	    return 0;
 	}
 
-	if (fstat(f, &fileinfo) == -1) {
+	if (fstat(f, &fileinfo) == -1 || fileinfo.st_size <= 0) {
 	    d_log("buffer_users: fstat(%s) failed: %s\n", passwdfile, strerror(errno));
 	    close(f);
 	    return 0;
@@ -1554,7 +1562,7 @@ buffer_users(char *passwdfile, int setfree)
 	f_buf = ng_realloc2(f_buf, fileinfo.st_size, 1, 1, 1);
 
 	f_buf_len = read(f, f_buf, fileinfo.st_size);
-	if (f_buf_len == -1) {
+	if (f_buf_len <= 0) {
 	    d_log("buffer_users: read(%s) failed: %s\n", passwdfile, strerror(errno));
 	    ng_free(f_buf);
 	    close(f);
@@ -1564,13 +1572,18 @@ buffer_users(char *passwdfile, int setfree)
 	for (n = 0; n < f_buf_len; n++)
 		if (f_buf[n] == '\n')
 			USERS++;
+	if (USERS <= 0) {
+		close(f);
+		ng_free(f_buf);
+		return 0;
+	}
 	user = ng_realloc2(user, USERS * sizeof(struct USER *), 1, 1, 1);
 
 	for (n = 0; n < f_buf_len; n++) {
-		if (f_buf[n] == '\n' || n == f_buf_len) {
+		if (f_buf[n] == '\n') {
 			f_buf[n] = 0;
 			m = l_start;
-			while (f_buf[m] != ':' && m < n)
+			while (m < n && f_buf[m] != ':')
 				m++;
 			if (m != l_start) {
 				f_buf[m] = 0;
@@ -1578,17 +1591,18 @@ buffer_users(char *passwdfile, int setfree)
 				u_n_size = m - l_start;
 				m = n;
 				for (l = 0; l < 4; l++) {
-					while (f_buf[m] != ':' && m > l_start)
+					while (m > l_start && f_buf[m] != ':')
 						m--;
 					f_buf[m] = 0;
 				}
-				while (f_buf[m] != ':' && m > l_start)
+				while (m > l_start && f_buf[m] != ':')
 					m--;
-				if (m != n) {
+				if (m != n && num_users < USERS) {
 					u_id = strtol(f_buf + m + 1, NULL, 10);
 					user[num_users] = ng_realloc2(user[num_users], sizeof(struct USER), 1, 1, 1);
-					user[num_users]->name = ng_realloc2(user[num_users], u_n_size + 1, 1, 1, 1);
-					strcpy(user[num_users]->name, u_name);
+					user[num_users]->name = ng_realloc2(user[num_users]->name, u_n_size + 1, 1, 1, 1);
+					memcpy(user[num_users]->name, u_name, u_n_size);
+					user[num_users]->name[u_n_size] = '\0';
 					user[num_users]->id = u_id;
 					num_users++;
 				}
@@ -1669,13 +1683,13 @@ void
 writelog(GLOBAL *g, char *msg, char *status)
 {
 	FILE           *glfile;
-	char           *date;
+	char		date[32] = "";
 	char           *line, *newline;
 	time_t		timenow;
 
 	if (g->v.misc.write_log == TRUE && !matchpath(group_dirs, g->l.path)) {
 		timenow = time(NULL);
-		date = ctime(&timenow);
+		ctime_r(&timenow, date);
 		if (!(glfile = fopen(log, "a+"))) {
 			d_log("writelog: fopen(%s): %s\n", log, strerror(errno));
 			return;
