@@ -976,6 +976,95 @@ clear_file(const char *path, char *f)
 }
 
 /*
+ * Read up to max_recs complete RACEDATA records into buf.
+ * Sets *out_recs to the number of complete records read and *out_rem to any
+ * trailing partial bytes at EOF. Returns 0 on success, -1 on read error.
+ */
+static int
+read_racedata_chunk(int fd, RACEDATA *buf, size_t max_recs, size_t *out_recs, size_t *out_rem)
+{
+	unsigned char	*p = (unsigned char *)buf;
+	size_t		want = max_recs * sizeof(RACEDATA);
+	size_t		got = 0;
+
+	while (got < want) {
+		ssize_t r = read(fd, p + got, want - got);
+
+		if (r < 0) {
+			if (errno == EINTR)
+				continue;
+			return -1;
+		}
+		if (r == 0)
+			break;
+		got += (size_t)r;
+	}
+	*out_recs = got / sizeof(RACEDATA);
+	*out_rem = got % sizeof(RACEDATA);
+	return 0;
+}
+
+static int
+append_racedata(RACEDATA **arr, size_t *len, size_t *cap, const RACEDATA *rd)
+{
+	if (*len == *cap) {
+		size_t		new_cap;
+		RACEDATA	*grown;
+
+		if (*cap > SIZE_MAX / 2)
+			return -1;
+		new_cap = *cap ? *cap * 2 : 64;
+		if (new_cap > SIZE_MAX / sizeof(*grown))
+			return -1;
+		grown = realloc(*arr, new_cap * sizeof(*grown));
+		if (!grown)
+			return -1;
+		*arr = grown;
+		*cap = new_cap;
+	}
+	(*arr)[(*len)++] = *rd;
+	return 0;
+}
+
+static int
+rewrite_racedata(const char *path, const RACEDATA *recs, size_t count)
+{
+	char			tmppath[PATH_MAX];
+	const unsigned char	*p = (const unsigned char *)recs;
+	size_t			left = count * sizeof(RACEDATA);
+	int			fd;
+
+	if ((size_t)snprintf(tmppath, sizeof(tmppath), "%s.tmp.%ld", path, (long)getpid()) >= sizeof(tmppath)) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	if ((fd = open(tmppath, O_CREAT | O_TRUNC | O_WRONLY, 0666)) == -1)
+		return -1;
+	while (left > 0) {
+		ssize_t w = write(fd, p, left);
+
+		if (w < 0) {
+			if (errno == EINTR)
+				continue;
+			close(fd);
+			unlink(tmppath);
+			return -1;
+		}
+		p += (size_t)w;
+		left -= (size_t)w;
+	}
+	if (close(fd) != 0) {
+		unlink(tmppath);
+		return -1;
+	}
+	if (rename(tmppath, path) != 0) {
+		unlink(tmppath);
+		return -1;
+	}
+	return 0;
+}
+
+/*
  * Modified	: 02.19.2002 Author	: Dark0n3
  *
  * Description	: Reads current race statistics from fixed format file.
@@ -984,9 +1073,9 @@ clear_file(const char *path, char *f)
 void
 readrace(const char *path, struct VARS *raceI, struct USERINFO **userI, struct GROUPINFO **groupI)
 {
-	int		fd, rlength = 0;
-
-	RACEDATA	rd;
+	int		fd;
+	RACEDATA	buf[64];
+	size_t		nrecs, rem, i;
 
 	if ((fd = open(path, O_RDONLY)) != -1) {
 
@@ -997,26 +1086,30 @@ readrace(const char *path, struct VARS *raceI, struct USERINFO **userI, struct G
 			exit(EXIT_FAILURE);
 		}
 
-		while ((rlength = read(fd, &rd, sizeof(RACEDATA)))) {
-			if (rlength != sizeof(RACEDATA)) {
+		for (;;) {
+			if (read_racedata_chunk(fd, buf, 64, &nrecs, &rem) == -1 || rem != 0) {
 				d_log("readrace: Agh! racedata seems to be broken!\n");
 				close(fd);
 				remove_lock(raceI);
 				exit(EXIT_FAILURE);
 			}
-			switch (rd.status) {
-				case F_NOTCHECKED:
-				case F_CHECKED:
-					updatestats(raceI, userI, groupI, rd.uname, rd.group,
-						    rd.size, (unsigned long)rd.speed, rd.start_time);
-					break;
-				case F_BAD:
-					raceI->total.files_bad++;
-					raceI->total.bad_size += rd.size;
-					break;
-				case F_NFO:
-					raceI->total.nfo_present = 1;
-					break;
+			if (nrecs == 0)
+				break;
+			for (i = 0; i < nrecs; i++) {
+				switch (buf[i].status) {
+					case F_NOTCHECKED:
+					case F_CHECKED:
+						updatestats(raceI, userI, groupI, buf[i].uname, buf[i].group,
+							    buf[i].size, (unsigned long)buf[i].speed, buf[i].start_time);
+						break;
+					case F_BAD:
+						raceI->total.files_bad++;
+						raceI->total.bad_size += buf[i].size;
+						break;
+					case F_NFO:
+						raceI->total.nfo_present = 1;
+						break;
+				}
 			}
 		}
 		close(fd);
@@ -1031,9 +1124,9 @@ readrace(const char *path, struct VARS *raceI, struct USERINFO **userI, struct G
 void
 writerace(const char *path, struct VARS *raceI, unsigned int crc, unsigned char status)
 {
-	int		fd, count, ret;
-
-	RACEDATA	rd;
+	int		fd, found = 0;
+	size_t		count = 0, nrecs, rem, i;
+	RACEDATA	buf[64], rd;
 
 	d_log("writerace: writing racedata to file %s\n", path);
 	/* create file if it doesn't exist */
@@ -1053,28 +1146,34 @@ writerace(const char *path, struct VARS *raceI, unsigned int crc, unsigned char 
 	}
 
 	/* find an existing entry that we will overwrite */
-	count = 0;
-	while ((ret = read(fd, &rd, sizeof(RACEDATA)))) {
-		if (ret == -1) {
+	for (;;) {
+		if (read_racedata_chunk(fd, buf, 64, &nrecs, &rem) == -1) {
 			d_log("writerace: read(%s): %s\n", path, strerror(errno));
 			close(fd);
 			remove_lock(raceI);
 			exit(EXIT_FAILURE);
 		}
-		if (ret != sizeof(RACEDATA)) {
-			d_log("writerace: short record at %d, realigning\n", count);
-			lseek(fd, sizeof(RACEDATA) * count, SEEK_SET);
-			break;
-		}
+		for (i = 0; i < nrecs; i++) {
 #if (sfv_cleanup_lowercase)
-		if (strncasecmp(rd.fname, raceI->file.name, NAME_MAX) == 0) {
+			if (strncasecmp(buf[i].fname, raceI->file.name, NAME_MAX) == 0) {
 #else
-		if (strncmp(rd.fname, raceI->file.name, NAME_MAX) == 0) {
+			if (strncmp(buf[i].fname, raceI->file.name, NAME_MAX) == 0) {
 #endif
-			lseek(fd, sizeof(RACEDATA) * count, SEEK_SET);
+				lseek(fd, (off_t)(sizeof(RACEDATA) * count), SEEK_SET);
+				found = 1;
+				break;
+			}
+			count++;
+		}
+		if (found)
+			break;
+		if (rem != 0) {
+			d_log("writerace: short record at %zu, realigning\n", count);
+			lseek(fd, (off_t)(sizeof(RACEDATA) * count), SEEK_SET);
 			break;
 		}
-		count++;
+		if (nrecs == 0)
+			break;
 	}
 
 	bzero(&rd, sizeof(RACEDATA));
@@ -1098,92 +1197,116 @@ writerace(const char *path, struct VARS *raceI, unsigned int crc, unsigned char 
 void
 remove_from_race(const char *path, const char *f, struct VARS *raceI)
 {
-	int		fd, i, max;
+	int		fd, dirty = 0;
+	size_t		nrecs, rem, i, kept = 0, cap = 0;
+	RACEDATA	buf[64], *tmprd = NULL;
 
-	RACEDATA	rd, *tmprd = 0;
-
+	(void)raceI;
 	if ((fd = open(path, O_RDONLY)) == -1) {
 		d_log("remove_from_race: open(%s): %s\n", path, strerror(errno));
 		return;
 	}
 
-	for (i = 0; (read(fd, &rd, sizeof(RACEDATA)) == sizeof(RACEDATA));) {
-#if (sfv_cleanup_lowercase)
-		if (strcasecmp(rd.fname, f) != 0) {
-#else
-		if (strcmp(rd.fname, f) != 0) {
-#endif
-			tmprd = ng_realloc(tmprd, sizeof(RACEDATA)*(i+1), 0, 1, raceI, 0);
-			memcpy(&tmprd[i], &rd, sizeof(RACEDATA));
-			i++;
+	for (;;) {
+		if (read_racedata_chunk(fd, buf, 64, &nrecs, &rem) == -1) {
+			d_log("remove_from_race: read(%s): %s\n", path, strerror(errno));
+			close(fd);
+			free(tmprd);
+			return;
 		}
+		for (i = 0; i < nrecs; i++) {
+			buf[i].fname[NAMEMAX - 1] = '\0';
+#if (sfv_cleanup_lowercase)
+			if (strcasecmp(buf[i].fname, f) == 0) {
+#else
+			if (strcmp(buf[i].fname, f) == 0) {
+#endif
+				dirty = 1;
+				continue;
+			}
+			if (append_racedata(&tmprd, &kept, &cap, &buf[i]) != 0) {
+				d_log("remove_from_race: out of memory\n");
+				close(fd);
+				free(tmprd);
+				return;
+			}
+		}
+		if (rem != 0) {
+			dirty = 1;
+			break;
+		}
+		if (nrecs == 0)
+			break;
 	}
 
 	close(fd);
 
-	if ((fd = open(path, O_TRUNC | O_WRONLY)) == -1) {
-		d_log("remove_from_race: open(%s): %s\n", path, strerror(errno));
-		ng_free(tmprd);
-		return;
-	}
+	if (dirty && rewrite_racedata(path, tmprd, kept) != 0)
+		d_log("remove_from_race: rewrite(%s): %s\n", path, strerror(errno));
 
-	max = i;
-	for (i = 0; i < max; i++)
-		if (write(fd, &tmprd[i], sizeof(RACEDATA)) != sizeof(RACEDATA))
-			d_log("remove_from_race: write failed: %s\n", strerror(errno));
-
-	close(fd);
-	ng_free(tmprd);
+	free(tmprd);
 }
 
 int
 verify_racedata(const char *path, struct VARS *raceI)
 {
-	int		fd, i, ret, max;
+	int		fd, dirty = 0;
+	size_t		nrecs, rem, i, kept = 0, cap = 0;
+	RACEDATA	buf[64], *tmprd = NULL;
 
-	RACEDATA	rd, *tmprd = 0;
-
-	if ((fd = open(path, O_RDWR, 0666)) == -1) {
+	(void)raceI;
+	if ((fd = open(path, O_RDONLY)) == -1) {
 		d_log("verify_racedata: open(%s): %s\n", path, strerror(errno));
 		return 0;
 	}
 
-	for (i = 0; (ret = read(fd, &rd, sizeof(RACEDATA))) == sizeof(RACEDATA);) {
-		d_log("  verify_racedata: Verifying %s..\n", rd.fname);
-		if (!strlen(rd.fname)) {
-			d_log("  verify_racedata: ERROR! Something is wrong with the racedata!\n");
-		} else if (fileexists(rd.fname)) {
-			tmprd = ng_realloc(tmprd, sizeof(RACEDATA)*(i+1), 0, 1, raceI, 0);
-			memcpy(&tmprd[i], &rd, sizeof(RACEDATA));
-			i++;
-		} else {
-			d_log("verify_racedata: Oops! %s is missing - removing from racedata (ret=%d)\n", rd.fname, ret);
-			create_missing(rd.fname);
+	for (;;) {
+		if (read_racedata_chunk(fd, buf, 64, &nrecs, &rem) == -1) {
+			d_log("verify_racedata: read(%s): %s\n", path, strerror(errno));
+			close(fd);
+			free(tmprd);
+			return 0;
+		}
+		for (i = 0; i < nrecs; i++) {
+			buf[i].fname[NAMEMAX - 1] = '\0';
+			d_log("  verify_racedata: Verifying %s..\n", buf[i].fname);
+			if (!buf[i].fname[0]) {
+				d_log("  verify_racedata: ERROR! Something is wrong with the racedata!\n");
+				dirty = 1;
+			} else if (fileexists(buf[i].fname)) {
+				if (append_racedata(&tmprd, &kept, &cap, &buf[i]) != 0) {
+					d_log("verify_racedata: out of memory\n");
+					close(fd);
+					free(tmprd);
+					return 0;
+				}
+			} else {
+				d_log("verify_racedata: Oops! %s is missing - removing from racedata\n", buf[i].fname);
+				create_missing(buf[i].fname);
+				dirty = 1;
+			}
+		}
+		if (rem != 0) {
+			d_log("verify_racedata: dropping short trailing record (%zu of %zu bytes)\n", rem, sizeof(RACEDATA));
+			dirty = 1;
+			break;
+		}
+		if (nrecs == 0)
+			break;
+	}
+
+	close(fd);
+
+	if (dirty) {
+		d_log("  verify_racedata: rewrite(%s, %zu records)\n", path, kept);
+		if (rewrite_racedata(path, tmprd, kept) != 0) {
+			d_log("verify_racedata: rewrite(%s): %s\n", path, strerror(errno));
+			free(tmprd);
+			return 0;
 		}
 	}
-	if (ret > 0)
-		d_log("verify_racedata: dropping short trailing record (%d of %zu bytes)\n", ret, sizeof(RACEDATA));
 
-	close(fd);
-
-	if ((fd = open(path, O_TRUNC | O_WRONLY)) == -1) {
-		d_log("verify_racedata: open(%s): %s\n", path, strerror(errno));
-		ng_free(tmprd);
-		return 0;
-	}
-
-	max = i;
-	d_log("  verify_racedata: write(%s)\n", path);
-	for (i = 0; i < max; i++) {
-		d_log("  verify_racedata: write (%i)\n", i);
-		if (write(fd, &tmprd[i], sizeof(RACEDATA)) != sizeof(RACEDATA))
-			d_log("remove_from_race: write failed: %s\n", strerror(errno));
-		d_log("  verify_racedata: write (%i) done.\n", i);
-	}
-	close(fd);
-	d_log("  verify_racedata: write(%s) done.\n", path);
-	ng_free(tmprd);
-
+	free(tmprd);
 	return 1;
 }
 

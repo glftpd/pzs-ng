@@ -665,6 +665,103 @@ static int t_indexfile(void)
 	return check(n == 0, "create_indexfile() handles empty racedata with total.files == 0");
 }
 
+/* verify_racedata()/remove_from_race()/writerace()/readrace(): clean verify and
+ * absent remove must not rewrite racedata; missing files, trailing short records,
+ * and multi-chunk (>64) overwrites must work cleanly. */
+static int t_racedataio(void)
+{
+	struct VARS v;
+	struct USERINFO *ui[ng_max_racers];
+	struct GROUPINFO *gi[ng_max_racers];
+	struct timeval tv[2];
+	struct stat st;
+	FILE *fp;
+	char name[32];
+	int i, ok = 1;
+
+	memset(ui, 0, sizeof(ui));
+	memset(gi, 0, sizeof(gi));
+
+	/* 1. Write 150 entries (>2 chunks of 64) and overwrite entry #70 in place */
+	unlink("rd_io");
+	for (i = 0; i < 150; i++) {
+		snprintf(name, sizeof(name), "rd_%03d.r00", i);
+		put(name, "x");
+		memset(&v, 0, sizeof(v));
+		strlcpy(v.file.name, name, sizeof(v.file.name));
+		strlcpy(v.user.name, "racer1", sizeof(v.user.name));
+		strlcpy(v.user.group, "grp1", sizeof(v.user.group));
+		v.file.size = 1000;
+		v.file.speed = 500;
+		writerace("rd_io", &v, (unsigned int)(i + 1), F_CHECKED);
+	}
+	/* Overwrite entry #70 with a different size */
+	memset(&v, 0, sizeof(v));
+	strlcpy(v.file.name, "rd_070.r00", sizeof(v.file.name));
+	strlcpy(v.user.name, "racer1", sizeof(v.user.name));
+	strlcpy(v.user.group, "grp1", sizeof(v.user.group));
+	v.file.size = 2000;
+	v.file.speed = 500;
+	writerace("rd_io", &v, 0xdeadbeefU, F_CHECKED);
+
+	if (stat("rd_io", &st) != 0 || (size_t)st.st_size != 150 * sizeof(RACEDATA))
+		ok = 0;
+	memset(&v, 0, sizeof(v));
+	readrace("rd_io", &v, ui, gi);
+	if (v.total.users != 1 || !ui[0] || ui[0]->files != 150 || v.total.size != 151000)
+		ok = 0;
+	for (i = 0; i < ng_max_racers; i++) {
+		ng_free(ui[i]);
+		ng_free(gi[i]);
+	}
+	if (check(ok, "writerace()/readrace() handle multi-chunk writes and in-place overwrite"))
+		goto cleanup;
+
+	/* 2. Clean verify_racedata() and absent remove_from_race() must NOT rewrite rd_io */
+	tv[0].tv_sec = tv[1].tv_sec = 1000000;
+	tv[0].tv_usec = tv[1].tv_usec = 0;
+	if (utimes("rd_io", tv) != 0)
+		ok = 0;
+	memset(&v, 0, sizeof(v));
+	if (verify_racedata("rd_io", &v) != 1 || stat("rd_io", &st) != 0 || st.st_mtime != 1000000)
+		ok = 0;
+	if (check(ok, "clean verify_racedata() skips rewriting racedata"))
+		goto cleanup;
+
+	remove_from_race("rd_io", "does_not_exist.r00", &v);
+	if (stat("rd_io", &st) != 0 || st.st_mtime != 1000000)
+		ok = 0;
+	if (check(ok, "absent remove_from_race() skips rewriting racedata"))
+		goto cleanup;
+
+	/* 3. Missing file + trailing short record are pruned and -missing marker created */
+	unlink("rd_070.r00");
+	fp = fopen("rd_io", "ab");
+	fwrite("short", 1, 5, fp);
+	fclose(fp);
+	if (verify_racedata("rd_io", &v) != 1 ||
+	    stat("rd_io", &st) != 0 || (size_t)st.st_size != 149 * sizeof(RACEDATA) ||
+	    !fileexists("rd_070.r00-missing"))
+		ok = 0;
+	unlink("rd_070.r00-missing");
+	if (check(ok, "dirty verify_racedata() prunes missing file and trailing short bytes"))
+		goto cleanup;
+
+	/* 4. Present remove_from_race() drops exactly that entry */
+	remove_from_race("rd_io", "rd_005.r00", &v);
+	if (stat("rd_io", &st) != 0 || (size_t)st.st_size != 148 * sizeof(RACEDATA))
+		ok = 0;
+	check(ok, "remove_from_race() removes matching entry cleanly");
+
+cleanup:
+	unlink("rd_io");
+	for (i = 0; i < 150; i++) {
+		snprintf(name, sizeof(name), "rd_%03d.r00", i);
+		unlink(name);
+	}
+	return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -685,6 +782,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "avihard")) return t_avihard();
 	if (!strcmp(t, "mp3hard")) return t_mp3hard();
 	if (!strcmp(t, "indexfile")) return t_indexfile();
+	if (!strcmp(t, "racedataio")) return t_racedataio();
 	if (!strcmp(t, "lenient")) return t_lenient();
 	if (!strcmp(t, "unpad")) return t_unpad();
 	if (!strcmp(t, "convrange")) return t_convrange();
