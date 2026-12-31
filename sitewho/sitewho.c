@@ -597,6 +597,7 @@ readconfig(char *arg)
 {
 	char           *buf, *tmp;
 	FILE           *cfgfile;
+	size_t		nread;
 	int		n         , b_w = 0,	/* Beginning of second word */
 			e_c = 0,/* Position of equal char */
 			e_w = 0,/* End of first word */
@@ -623,104 +624,104 @@ readconfig(char *arg)
 		free(tmp);
 		exit(0);
 	}
-	if (fstat(fileno(cfgfile), &filestat) == -1 || filestat.st_size <= 0) {
+	if (fstat(fileno(cfgfile), &filestat) == -1 || filestat.st_size <= 0 || filestat.st_size > 1024 * 1024) {
 		printf("Config file does not exist (%s)\n", tmp);
 		fclose(cfgfile);
 		free(tmp);
 		exit(0);
 	}
-	if ((buf = malloc(filestat.st_size)) == NULL) {
+	if ((buf = malloc((size_t)filestat.st_size)) == NULL) {
 		printf("Out of memory reading %s\n", tmp);
 		fclose(cfgfile);
 		free(tmp);
 		exit(0);
 	}
 	*buf = 0;
-	{
-		size_t nread = fread(buf, 1, filestat.st_size, cfgfile);
-		fclose(cfgfile);
-		if (nread == 0) {
-			printf("Failed to fread() %s: %s\n", tmp, strerror(errno));
-			free(tmp);
-			free(buf);
-			return;
-		}
+	nread = fread(buf, 1, (size_t)filestat.st_size, cfgfile);
+	fclose(cfgfile);
+	if (nread == 0) {
+		printf("Failed to fread() %s: %s\n", tmp, strerror(errno));
 		free(tmp);
+		free(buf);
+		return;
+	}
+	free(tmp);
 
-		for (n = 0; n < (int)nread; n++) {
-			switch (*(buf + n)) {
-			case '\n':
-				if (b_w > l_b && e_w > l_b && b_w > e_c) {
-					size_t keylen = (size_t)(e_w - l_b);
-					tmp = malloc(n - b_w + 1);
-					if (!tmp)
-						break;
-					memcpy(tmp, buf + b_w, n - b_w);
-					*(tmp + n - b_w) = 0;
+	for (n = 0; n < (int)nread; n++) {
+		switch (*(buf + n)) {
+		case '\n':
+			if (b_w > l_b && e_w > l_b && b_w > e_c && n >= b_w) {
+				size_t keylen = (size_t)(e_w - l_b);
+				size_t vlen = (size_t)(n - b_w);
+				tmp = malloc(vlen + 1);
+				if (!tmp)
+					break;
+				memcpy(tmp, buf + b_w, vlen);
+				tmp[vlen] = 0;
 
 #define KEY_EQ(lit) (keylen == sizeof(lit) - 1 && !memcmp(buf + l_b, (lit), sizeof(lit) - 1))
 #define SET_STR(dst) do { free(dst); (dst) = tmp; } while (0)
-					if (KEY_EQ("headerfile"))
-						SET_STR(header);
-					else if (KEY_EQ("footerfile"))
-						SET_STR(footer);
-					else if (KEY_EQ("maskeddirectories"))
-						SET_STR(mpaths);
-					else if (KEY_EQ("hiddenusers"))
-						SET_STR(husers);
-					else if (KEY_EQ("hiddengroups"))
-						SET_STR(hgroups);
-					else if (KEY_EQ("glrootpath"))
-						SET_STR(glpath);
-					else if (KEY_EQ("ipc_key"))
-						SET_STR(ipckey);
-					else if (KEY_EQ("grp_path"))
-						SET_STR(glgroup);
-					else if (KEY_EQ("case_insensitive"))
-						SET_STR(nocase);
-					else if (KEY_EQ("count_hidden"))
-						SET_STR(count_hidden);
-					else {
-						if (KEY_EQ("seeallflags"))
-							showall = compareflags(getenv("FLAGS"), tmp);
-						else if (KEY_EQ("maxusers"))
-							maxusers = atoi(tmp);
-						else if (KEY_EQ("idle_barrier"))
-							idle_barrier = atoi(tmp);
-						else if (KEY_EQ("speed_threshold"))
-							threshold = atoi(tmp);
-						else if (KEY_EQ("debug"))
-							debug = atoi(tmp);
-						free(tmp);
-					}
+				if (KEY_EQ("headerfile"))
+					SET_STR(header);
+				else if (KEY_EQ("footerfile"))
+					SET_STR(footer);
+				else if (KEY_EQ("maskeddirectories"))
+					SET_STR(mpaths);
+				else if (KEY_EQ("hiddenusers"))
+					SET_STR(husers);
+				else if (KEY_EQ("hiddengroups"))
+					SET_STR(hgroups);
+				else if (KEY_EQ("glrootpath"))
+					SET_STR(glpath);
+				else if (KEY_EQ("ipc_key"))
+					SET_STR(ipckey);
+				else if (KEY_EQ("grp_path"))
+					SET_STR(glgroup);
+				else if (KEY_EQ("case_insensitive"))
+					SET_STR(nocase);
+				else if (KEY_EQ("count_hidden"))
+					SET_STR(count_hidden);
+				else {
+					if (KEY_EQ("seeallflags"))
+						showall = compareflags(getenv("FLAGS"), tmp);
+					else if (KEY_EQ("maxusers"))
+						maxusers = atoi(tmp);
+					else if (KEY_EQ("idle_barrier"))
+						idle_barrier = atoi(tmp);
+					else if (KEY_EQ("speed_threshold"))
+						threshold = atoi(tmp);
+					else if (KEY_EQ("debug"))
+						debug = atoi(tmp);
+					free(tmp);
+				}
 #undef SET_STR
 #undef KEY_EQ
-				}
-				l_b = n + 1;
-				b_w = 0;
-				break;
-			case '=':
-				if (!e_c && !b_w) {
-					if (e_w <= l_b)
-						e_w = n;
-					e_c = n;	/* Only one '=' char per line
-							 * counts */
-					b_w = n + 1;
-				}
-				break;
-			case '\t':
-			case ' ':
-				if (l_b == n)
-					l_b++;	/* Remove spaces from beginning of
-						 * the line */
-				else if (e_w <= l_b)
-					e_w = n;	/* End of first word */
-				else if (e_c)
-					b_w = n + 1;	/* Beginning of second word */
-				break;
-			default:
-				e_c = 0;
 			}
+			l_b = n + 1;
+			b_w = 0;
+			e_c = 0;
+			break;
+		case '=':
+			if (!e_c && !b_w) {
+				if (e_w <= l_b)
+					e_w = n;
+				e_c = n;	/* Only one '=' char per line
+						 * counts */
+				b_w = n + 1;
+			}
+			break;
+		case '\t':
+		case ' ':
+			if (l_b == n)
+				l_b++;	/* Remove spaces from beginning of
+					 * the line */
+			else if (e_w <= l_b)
+				e_w = n;	/* End of first word */
+			else if (e_c)
+				b_w = n + 1;	/* Beginning of second word */
+			break;
+		default:
+			e_c = 0;
 		}
 	}
 	free(buf);

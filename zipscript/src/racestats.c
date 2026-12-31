@@ -100,8 +100,9 @@ main(int argc, char **argv)
 	}
 
 	if (!fileexists(g.l.sfv)) {
-		if (fileexists("file_id.diz")) {
-			g.v.total.files = read_diz();
+		int diz_files = read_diz();
+		if (diz_files > 0) {
+			g.v.total.files = diz_files;
 			g.v.total.files_missing += g.v.total.files;
 		} else {
 			g.v.total.files -= g.v.total.files_missing;
