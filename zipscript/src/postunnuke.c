@@ -190,38 +190,30 @@ main(int argc, char *argv[])
 				printf("Error. You need to \"rm -fR ftp-data/pzs-ng/\" before rescan will work.\n");
 				exit(EXIT_FAILURE);
 			}
-			if (k == PROGTYPE_POSTDEL) {
-				n = (signed int)g.v.data_incrementor;
-				d_log("ng-post_unnuke: Detected postdel running - sleeping for one second.\n");
-				if (!create_lock(&g.v, g.l.path, PROGTYPE_RESCAN, 0, g.v.data_queue))
+			for ( n = 0; n < max_seconds_wait_for_lock * 10; n++) {
+				d_log("ng-post_unnuke: sleeping for .1 second before trying to get a lock (queue: %d).\n", g.v.data_queue);
+				usleep(100000);
+				if (!(k = create_lock(&g.v, g.l.path, PROGTYPE_RESCAN, 0, g.v.data_queue)))
 					break;
-				usleep(1000000);
-				if (!create_lock(&g.v, g.l.path, PROGTYPE_RESCAN, 0, g.v.data_queue))
-					break;
-				if ( n == (signed int)g.v.data_incrementor) {
-					d_log("ng-post_unnuke: Failed to get lock. Forcing unlock.\n");
-					if (create_lock(&g.v, g.l.path, PROGTYPE_RESCAN, 2, g.v.data_queue)) {
-						d_log("ng-post_unnuke: Failed to force a lock.\n");
-						d_log("ng-post_unnuke: Exiting with error.\n");
-						exit(EXIT_FAILURE);
-					}
-					break;
-				}
-			} else {
-				for ( k = 0; k <= max_seconds_wait_for_lock * 10; k++) {
-					d_log("ng-post_unnuke: sleeping for .1 second before trying to get a lock (queue: %d).\n", g.v.data_queue);
-					usleep(100000);
-					if (!create_lock(&g.v, g.l.path, PROGTYPE_RESCAN, 0, g.v.data_queue))
-						break;
-				}
-				if (k >= max_seconds_wait_for_lock * 10) {
-					d_log("ng-post_unnuke: Failed to get lock. Will not force unlock.\n");
+				if (k == 1) {
+					d_log("ng-post_unnuke: version mismatch. Exiting.\n");
+					printf("Error. You need to \"rm -fR ftp-data/pzs-ng/\" before rescan will work.\n");
 					exit(EXIT_FAILURE);
 				}
+			}
+			if (!g.v.data_in_use) {
+				d_log("ng-post_unnuke: Failed to get lock. Will not force unlock.\n");
+				exit(EXIT_FAILURE);
 			}
 		}
 		if (update_lock(&g.v, 1, 0) != -1)
 			break;
+	}
+
+	if (!g.v.data_incrementor) {
+		d_log("ng-post_unnuke: Another process wants the lock - will comply and remove lock, then exit.\n");
+		remove_lock(&g.v);
+		exit(EXIT_FAILURE);
 	}
 
 	move_progress_bar(1, &g.v, g.ui, g.gi);

@@ -278,6 +278,88 @@ static int t_throttle(const char *rel)
 	return check(1, "update_lock() throttles tight loops while preserving datatype writes and yield");
 }
 
+static int t_targeted(const char *rel)
+{
+	struct VARS va;
+	pid_t pid;
+	int status = 0;
+
+	maketempdir((char *)rel);
+
+	/* 1. Stale update_lock(0, 0) and force_lock=2 must not disturb a live upload lock. */
+	memset(&va, 0, sizeof(va));
+	if (create_lock(&va, rel, PROGTYPE_ZIPSCRIPT, 3, 0) != 0)
+		return check(0, "upload acquires lock");
+	pid = fork();
+	if (pid == 0) {
+		struct VARS vb;
+
+		memset(&vb, 0, sizeof(vb));
+		if (create_lock(&vb, rel, PROGTYPE_ZIPSCRIPT, 3, 0) != PROGTYPE_ZIPSCRIPT)
+			_exit(40);
+		update_lock(&vb, 0, 0);
+		if (create_lock(&vb, rel, PROGTYPE_ZIPSCRIPT, 2, 0) != PROGTYPE_ZIPSCRIPT)
+			_exit(41);
+		_exit(0);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		remove_lock(&va);
+		return check(0, "force_lock=2 refused to steal live upload lock");
+	}
+	if (update_lock(&va, 1, 0) <= 0) {
+		remove_lock(&va);
+		return check(0, "stale update_lock(0, 0) left live upload lock intact");
+	}
+	remove_lock(&va);
+
+	/* 2. Stale update_lock(0, 0) and force_lock=2 must not disturb a live postdel lock. */
+	memset(&va, 0, sizeof(va));
+	if (create_lock(&va, rel, PROGTYPE_POSTDEL, 3, 0) != 0)
+		return check(0, "postdel acquires lock");
+	pid = fork();
+	if (pid == 0) {
+		struct VARS vb;
+
+		memset(&vb, 0, sizeof(vb));
+		if (create_lock(&vb, rel, PROGTYPE_ZIPSCRIPT, 3, 0) != PROGTYPE_POSTDEL)
+			_exit(42);
+		update_lock(&vb, 0, 0);
+		if (create_lock(&vb, rel, PROGTYPE_ZIPSCRIPT, 2, 0) != PROGTYPE_POSTDEL)
+			_exit(43);
+		_exit(0);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		remove_lock(&va);
+		return check(0, "force_lock=2 refused to steal live postdel lock");
+	}
+	if (update_lock(&va, 1, 0) <= 0) {
+		remove_lock(&va);
+		return check(0, "stale update_lock(0, 0) left live postdel lock intact");
+	}
+	remove_lock(&va);
+
+	/* 3. force_lock=2 still overrides a live PROGTYPE_RESCAN lock after timeout. */
+	memset(&va, 0, sizeof(va));
+	if (create_lock(&va, rel, PROGTYPE_RESCAN, 3, 0) != 0)
+		return check(0, "rescan acquires lock");
+	pid = fork();
+	if (pid == 0) {
+		struct VARS vb;
+
+		memset(&vb, 0, sizeof(vb));
+		if (create_lock(&vb, rel, PROGTYPE_ZIPSCRIPT, 2, 0) != 0)
+			_exit(44);
+		remove_lock(&vb);
+		_exit(0);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		remove_lock(&va);
+		return check(0, "force_lock=2 still overrides live rescan lock");
+	}
+	remove_lock(&va);
+	return check(1, "yield and force_lock target PROGTYPE_RESCAN only, leaving uploads and postdel intact");
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "";
@@ -290,6 +372,8 @@ int main(int argc, char **argv)
 		return t_mutex(rel, marker);
 	if (!strcmp(mode, "throttle"))
 		return t_throttle(rel);
-	fprintf(stderr, "usage: %s contended|mutex|throttle <relpath> [marker]\n", argv[0]);
+	if (!strcmp(mode, "targeted"))
+		return t_targeted(rel);
+	fprintf(stderr, "usage: %s contended|mutex|throttle|targeted <relpath> [marker]\n", argv[0]);
 	return 2;
 }

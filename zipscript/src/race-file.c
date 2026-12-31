@@ -1302,7 +1302,7 @@ create_lock(struct VARS *raceI, const char *path, unsigned int progtype, unsigne
 		hd.data_pid = 0;
 	}
 
-	if (force_lock == 2) {
+	if (force_lock == 2 && hd.data_in_use == PROGTYPE_RESCAN) {
 		d_log_ext("create_lock", "unlock forced.\n");
 	} else if (hd.data_in_use) {
 		d_log_ext("create_lock", "lock is currently active by %d.\n", hd.data_pid);
@@ -1484,7 +1484,7 @@ update_lock(struct VARS *raceI, unsigned int counter, unsigned int datatype)
 		return -1;
 	}
 
-	if (!counter && !hd.data_in_use) {
+	if (!counter && hd.data_in_use != PROGTYPE_RESCAN) {
 		close(fd);
 		return 0;
 	}

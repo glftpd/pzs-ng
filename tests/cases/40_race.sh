@@ -28,5 +28,7 @@ if link_harness "$TESTDIR/fixtures/h_lock.c" "$WORK/h_lock"; then
 		"$WORK/h_lock" mutex "$SITE/test/Lock.Mutex-GRP" "$WORK/crit.active"
 	noasan "release lock: update_lock() throttles tight loops without losing datatype or yield" \
 		"$WORK/h_lock" throttle "$SITE/test/Lock.Throttle-GRP"
+	noasan "release lock: yield and force_lock only preempt rescan, never upload or postdel" \
+		"$WORK/h_lock" targeted "$SITE/test/Lock.Targeted-GRP"
 fi
 summary
