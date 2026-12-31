@@ -282,9 +282,16 @@ main(int argc, char *argv[])
 					if (extract_diz(g.v.file.name) != 0) {
 						d_log("ng-post_unnuke: No file_id.diz found (#%d): %s\n", errno, strerror(errno));
 					} else {
-						char *fdiz = findfile(dir, "file_id.diz.bad");
-						if (fdiz)
-							unlink(fdiz);
+						/* Do not call findfile(dir, ...) here: it rewinds the outer readdir(dir) loop */
+						if (unlink("file_id.diz.bad") != 0) {
+							DIR *d2 = opendir(".");
+							if (d2) {
+								char *fdiz = findfile(d2, "file_id.diz.bad");
+								if (fdiz)
+									unlink(fdiz);
+								closedir(d2);
+							}
+						}
 						if (chmod("file_id.diz", 0666))
 							d_log("ng-post_unnuke: Failed to chmod %s: %s\n", "file_id.diz", strerror(errno));
 					}
@@ -417,29 +424,34 @@ main(int argc, char *argv[])
 		}
 		g.v.total.start_time.tv_sec = 0;
 		g.v.total.start_time.tv_usec = 0;
-		rewinddir(dir);
-		while ((dp = readdir(dir))) {
-			l = (int)strlen(dp->d_name);
+		{
+			struct race_batch *rb = race_batch_open(g.l.race);
+			struct dir_markers *dm = dir_markers_scan();
+			rewinddir(dir);
+			while ((dp = readdir(dir))) {
+				l = (int)strlen(dp->d_name);
 
-			ext = find_last_of(dp->d_name, ".");
-			if (*ext == '.')
-				ext++;
+				ext = find_last_of(dp->d_name, ".");
+				if (*ext == '.')
+					ext++;
 
-			if (update_lock(&g.v, 1, 0) <= 0) {
-				d_log("ng-post_unnuke: Another process wants the lock - will comply and remove lock, then exit.\n");
-				remove_lock(&g.v);
-				exit(EXIT_FAILURE);
-			}
+				if (update_lock(&g.v, 1, 0) <= 0) {
+					d_log("ng-post_unnuke: Another process wants the lock - will comply and remove lock, then exit.\n");
+					race_batch_free(rb);
+					dir_markers_free(dm);
+					remove_lock(&g.v);
+					exit(EXIT_FAILURE);
+				}
 
-			if (
-				!strcomp(ignored_types, ext) &&
-				(!(strcomp(allowed_types, ext) && !matchpath(allowed_types_exemption_dirs, g.l.path))) &&
-				strcasecmp("sfv", ext) &&
-				strcasecmp("nfo", ext) &&
-				strcasecmp("bad", ext) &&
-				strcmp(dp->d_name + l - 8, "-missing") &&
-				strncmp(dp->d_name, ".", 1)
-				) {
+				if (
+					!strcomp(ignored_types, ext) &&
+					(!(strcomp(allowed_types, ext) && !matchpath(allowed_types_exemption_dirs, g.l.path))) &&
+					strcasecmp("sfv", ext) &&
+					strcasecmp("nfo", ext) &&
+					strcasecmp("bad", ext) &&
+					(l < 8 || strcmp(dp->d_name + l - 8, "-missing")) &&
+					strncmp(dp->d_name, ".", 1)
+					) {
 				
 				stat(dp->d_name, &fileinfo);
 
@@ -499,18 +511,31 @@ main(int argc, char *argv[])
 #endif
 				}
 
-				if (g.l.race && !match_file(g.l.race, dp->d_name))
-					crc = calc_crc32(dp->d_name);
-				else
- 					crc = 1;
+				{
+					int in_race = (g.l.race && (rb ? race_batch_has(rb, dp->d_name) : match_file(g.l.race, dp->d_name)));
+					if (!in_race)
+						crc = calc_crc32(dp->d_name);
+					else
+						crc = 1;
 
-				if (!S_ISDIR(fileinfo.st_mode)) {
-					if (strlen(g.v.file.name) > 0)
-						unlink_missing(g.v.file.name);
+					if (!S_ISDIR(fileinfo.st_mode)) {
+						if (strlen(g.v.file.name) > 0)
+							dir_markers_unlink(dm, g.v.file.name);
+					}
+					if (!in_race || !fileexists(dp->d_name)) {
+						if (rb)
+							race_batch_put(rb, &g.v, crc, F_NOTCHECKED);
+						else
+							writerace(g.l.race, &g.v, crc, F_NOTCHECKED);
+					}
 				}
-				if ((g.l.race && !match_file(g.l.race, dp->d_name)) || !fileexists(dp->d_name))
-					writerace(g.l.race, &g.v, crc, F_NOTCHECKED);
 			}
+		}
+		if (rb) {
+			race_batch_flush(rb, g.l.race);
+			race_batch_free(rb);
+		}
+		dir_markers_free(dm);
 		}
 
 		testfiles(&g.l, &g.v, 0);

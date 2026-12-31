@@ -86,7 +86,6 @@ main(int argc, char **argv)
 void
 scandirectory(char *dname, int setfree)
 {
-	int		fd;
 	DIR		*dir1, *dir2;
 	struct dirent	*dp1, *dp2;
 
@@ -103,9 +102,8 @@ scandirectory(char *dname, int setfree)
 					if ((dir2 = opendir("."))) {
 						while ((dp2 = readdir(dir2))) {
 							if (dp2->d_name[0] != '.') {
-								if ((fd = open(dp2->d_name, O_NDELAY, 0777)) != -1) {
-									close(fd);
-								} else if (setfree) {
+								if (access(dp2->d_name, F_OK) == -1 && setfree &&
+								    (errno == ENOENT || errno == ENOTDIR || errno == ELOOP)) {
 									unlink(dp2->d_name);
 									printf("Broken symbolic link \"%s\" removed.\n", dp2->d_name);
 								}
@@ -195,6 +193,83 @@ regcomp_error(int regcomp_return, regex_t *preg, char *expression)
         return 0;
 }
 
+static regex_t	inc_preg[3][8];
+static int	inc_preg_count[3] = { 0, 0, 0 };
+static int	inc_preg_ready[3] = { 0, 0, 0 };
+static int	inc_preg_atexit = 0;
+
+static void
+free_inc_regexes(void)
+{
+	int g, i;
+
+	for (g = 0; g < 3; g++) {
+		for (i = 0; i < inc_preg_count[g]; i++)
+			regfree(&inc_preg[g][i]);
+		inc_preg_count[g] = 0;
+		inc_preg_ready[g] = 0;
+	}
+}
+
+static int
+ensure_inc_regexes(int grp)
+{
+	static const char *const patterns[3][8] = {
+		{
+			incomplete_generic1_cd_indicator,
+			incomplete_generic1_indicator,
+			incomplete_generic1_base_nfo_indicator,
+			incomplete_generic1_nfo_indicator,
+			incomplete_generic1_base_sfv_indicator,
+			incomplete_generic1_sfv_indicator,
+			incomplete_generic1_base_sample_indicator,
+			incomplete_generic1_sample_indicator
+		},
+		{
+			incomplete_generic2_cd_indicator,
+			incomplete_generic2_indicator,
+			incomplete_generic2_base_nfo_indicator,
+			incomplete_generic2_nfo_indicator,
+			incomplete_generic2_base_sfv_indicator,
+			incomplete_generic2_sfv_indicator,
+			incomplete_generic2_base_sample_indicator,
+			incomplete_generic2_sample_indicator
+		},
+		{
+			incomplete_cd_indicator,
+			incomplete_indicator,
+			incomplete_base_nfo_indicator,
+			incomplete_nfo_indicator,
+			incomplete_base_sfv_indicator,
+			incomplete_sfv_indicator,
+			incomplete_base_sample_indicator,
+			incomplete_sample_indicator
+		}
+	};
+	int i;
+
+	if (inc_preg_ready[grp])
+		return 1;
+	if (!inc_preg_atexit) {
+		atexit(free_inc_regexes);
+		inc_preg_atexit = 1;
+	}
+	for (i = 0; i < 8; i++) {
+		char patcopy[PATH_MAX];
+		char *locator;
+
+		snprintf(patcopy, sizeof(patcopy), "%s", patterns[grp][i]);
+		locator = basename(replace_cookies(patcopy));
+		if (!locator || regcomp_error(regcomp(&inc_preg[grp][i], locator, REG_NEWLINE | REG_EXTENDED), &inc_preg[grp][i], locator)) {
+			inc_preg_count[grp] = i;
+			return 0;
+		}
+		inc_preg_count[grp] = i + 1;
+	}
+	inc_preg_ready[grp] = 1;
+	return 1;
+}
+
 void 
 incomplete_cleanup(char *path, char *startpath, int setfree)
 {
@@ -202,14 +277,11 @@ incomplete_cleanup(char *path, char *startpath, int setfree)
 	struct dirent	*dp;
 	struct stat	fileinfo;
 
-	int		i, fd, size;
-	regex_t		preg[8];
+	int		i, size;
 	regmatch_t	pmatch[1];
-	char		incarr[8][PATH_MAX];
-	char		*locator;
 	static char	tempa[PATH_MAX],
 			tempb[PATH_MAX];
-        char            fulldir[PATH_MAX];
+	char		fulldir[PATH_MAX];
 
 	printf("[%s]\n", path);
 
@@ -219,16 +291,21 @@ incomplete_cleanup(char *path, char *startpath, int setfree)
 			int viewonly = !(path == startpath);
 			size_t startpathlen = strlen(startpath);
 			while ((dp = readdir(dir))) {
-				snprintf(tempa, PATH_MAX, "%s/%s", path, dp->d_name);
-				if (lstat(tempa, &fileinfo) != -1 && S_ISLNK(fileinfo.st_mode)) {
+#ifdef _DIRENT_HAVE_D_TYPE
+				if (dp->d_type != DT_LNK && dp->d_type != DT_UNKNOWN)
+					continue;
+#endif
+				if (lstat(dp->d_name, &fileinfo) != -1 && S_ISLNK(fileinfo.st_mode)) {
 #if (debug_mode && debug_announce)
 					printf("DEBUG: dp->d_name='%s'\n", dp->d_name);
 #endif
-					if ((fd = open(dp->d_name, O_NDELAY)) != -1) {
+					if (access(dp->d_name, F_OK) == 0) {
 						char *relpath;
-						close(fd);
-	       					if ((size = readlink(tempa, tempb, sizeof(tempb) - 1)) < 0) continue;
-					        tempb[size] = '\0';
+						int grp;
+
+						if ((size = readlink(dp->d_name, tempb, sizeof(tempb) - 1)) < 0)
+							continue;
+						tempb[size] = '\0';
 						if (viewonly && tempb[0] == '/') {
 							if (snprintf(tempa, sizeof tempa, "%s%s", startpath, tempb) >= (int)sizeof tempa)
 								continue;
@@ -250,61 +327,23 @@ incomplete_cleanup(char *path, char *startpath, int setfree)
 						if (viewonly && startpath[0] == '/' && strncmp(fulldir, startpath, startpathlen) == 0 &&
 						    (fulldir[startpathlen] == '/' || fulldir[startpathlen] == '\0'))
 							relpath = fulldir + startpathlen;
-						if (matchpath(incomplete_generic1_path, relpath)) {
-							snprintf(incarr[0], PATH_MAX, "%s", incomplete_generic1_cd_indicator);
-							snprintf(incarr[1], PATH_MAX, "%s", incomplete_generic1_indicator);
-							snprintf(incarr[2], PATH_MAX, "%s", incomplete_generic1_base_nfo_indicator);
-							snprintf(incarr[3], PATH_MAX, "%s", incomplete_generic1_nfo_indicator);
-							snprintf(incarr[4], PATH_MAX, "%s", incomplete_generic1_base_sfv_indicator);
-							snprintf(incarr[5], PATH_MAX, "%s", incomplete_generic1_sfv_indicator);
-							snprintf(incarr[6], PATH_MAX, "%s", incomplete_generic1_base_sample_indicator);
-							snprintf(incarr[7], PATH_MAX, "%s", incomplete_generic1_sample_indicator);
-#if (debug_mode && debug_announce)
-							printf("DEBUG: Matchpath hit for generic1: '%s'\n", incarr[1]);
-#endif
-						} else if (matchpath(incomplete_generic2_path, relpath)) {
-							snprintf(incarr[0], PATH_MAX, "%s", incomplete_generic2_cd_indicator);
-							snprintf(incarr[1], PATH_MAX, "%s", incomplete_generic2_indicator);
-							snprintf(incarr[2], PATH_MAX, "%s", incomplete_generic2_base_nfo_indicator);
-							snprintf(incarr[3], PATH_MAX, "%s", incomplete_generic2_nfo_indicator);
-							snprintf(incarr[4], PATH_MAX, "%s", incomplete_generic2_base_sfv_indicator);
-							snprintf(incarr[5], PATH_MAX, "%s", incomplete_generic2_sfv_indicator);
-							snprintf(incarr[6], PATH_MAX, "%s", incomplete_generic2_base_sample_indicator);
-							snprintf(incarr[7], PATH_MAX, "%s", incomplete_generic2_sample_indicator);
-#if (debug_mode && debug_announce)
-							printf("DEBUG: Matchpath hit for generic2: '%s'\n", incarr[1]);
-#endif
-						} else {
-							snprintf(incarr[0], PATH_MAX, "%s", incomplete_cd_indicator);
-							snprintf(incarr[1], PATH_MAX, "%s", incomplete_indicator);
-							snprintf(incarr[2], PATH_MAX, "%s", incomplete_base_nfo_indicator);
-							snprintf(incarr[3], PATH_MAX, "%s", incomplete_nfo_indicator);
-							snprintf(incarr[4], PATH_MAX, "%s", incomplete_base_sfv_indicator);
-							snprintf(incarr[5], PATH_MAX, "%s", incomplete_sfv_indicator);
-							snprintf(incarr[6], PATH_MAX, "%s", incomplete_base_sample_indicator);
-							snprintf(incarr[7], PATH_MAX, "%s", incomplete_sample_indicator);
-#if (debug_mode && debug_announce)
-							printf("DEBUG: No matchpath hit: '%s'\n", incarr[1]);
-#endif
-						}
+						if (matchpath(incomplete_generic1_path, relpath))
+							grp = 0;
+						else if (matchpath(incomplete_generic2_path, relpath))
+							grp = 1;
+						else
+							grp = 2;
 
-						for (i = 0; i < (int)(sizeof(incarr) / sizeof(incarr[i])); i++) {
-							locator = basename(replace_cookies(incarr[i]));
-							if (locator && !regcomp_error(regcomp(&preg[i], locator, REG_NEWLINE | REG_EXTENDED), &preg[i], locator)) {
-#if (debug_mode && debug_announce)
-								printf("DEBUG: locator for preg[%i]='%s'\n", i, locator);
-#endif
-								if (regexec(&preg[i], dp->d_name, 1, pmatch, 0) == 0)
-									if (!(int)pmatch[0].rm_so && (int)pmatch[0].rm_eo == (int)NAMLEN(dp))
-										if (checklink(dp->d_name, startpath, setfree, viewonly)) {
-											regfree(&preg[i]);
-											break;
-										}
-								regfree(&preg[i]);
-								continue;
-							}
+						if (!ensure_inc_regexes(grp)) {
 							closedir(dir);
 							return;
+						}
+						for (i = 0; i < 8; i++) {
+							if (regexec(&inc_preg[grp][i], dp->d_name, 1, pmatch, 0) == 0 &&
+							    !(int)pmatch[0].rm_so && (int)pmatch[0].rm_eo == (int)NAMLEN(dp)) {
+								printf("Incomplete release: \"%s\".\n", fulldir);
+								break;
+							}
 						}
 					} else if (setfree) {
 						unlink(dp->d_name);

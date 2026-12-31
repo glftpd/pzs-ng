@@ -598,34 +598,39 @@ main(int argc, char *argv[])
 		}
 		g.v.total.start_time.tv_sec = 0;
 		g.v.total.start_time.tv_usec = 0;
-		rewinddir(dir);
-		while ((dp = readdir(dir))) {
-			if (*one_name && strncasecmp(one_name, dp->d_name, strlen(one_name)))
-				continue;
+		{
+			struct race_batch *rb = race_batch_open(g.l.race);
+			struct dir_markers *dm = dir_markers_scan();
+			rewinddir(dir);
+			while ((dp = readdir(dir))) {
+				if (*one_name && strncasecmp(one_name, dp->d_name, strlen(one_name)))
+					continue;
 
-			l = (int)strlen(dp->d_name);
+				l = (int)strlen(dp->d_name);
 
-			ext = find_last_of(dp->d_name, ".-");
-			if (*ext == '.')
-				ext++;
+				ext = find_last_of(dp->d_name, ".-");
+				if (*ext == '.')
+					ext++;
 
-			if (update_lock(&g.v, 1, 0) <= 0) {
-				d_log("rescan: Another process wants the lock - will comply and remove lock, then exit.\n");
-				closedir(dir);
-				closedir(parent);
-				ng_free(g.ui);
-				ng_free(g.gi);
-				ng_free(g.l.sfv);
-				ng_free(g.l.sfvbackup);
-				ng_free(g.l.leader);
-				ng_free(g.l.race);
+				if (update_lock(&g.v, 1, 0) <= 0) {
+					d_log("rescan: Another process wants the lock - will comply and remove lock, then exit.\n");
+					race_batch_free(rb);
+					dir_markers_free(dm);
+					closedir(dir);
+					closedir(parent);
+					ng_free(g.ui);
+					ng_free(g.gi);
+					ng_free(g.l.sfv);
+					ng_free(g.l.sfvbackup);
+					ng_free(g.l.leader);
+					ng_free(g.l.race);
 #ifdef USING_GLFTPD
-				buffer_groups(GROUPFILE, gnum);
-				buffer_users(PASSWDFILE, unum);
+					buffer_groups(GROUPFILE, gnum);
+					buffer_users(PASSWDFILE, unum);
 #endif
-				remove_lock(&g.v);
-				exit(EXIT_FAILURE);
-			}
+					remove_lock(&g.v);
+					exit(EXIT_FAILURE);
+				}
 
 			if (
 				!strcomp(ignored_types, ext) &&
@@ -694,31 +699,44 @@ main(int argc, char *argv[])
 #endif
 				}
 
-				if (!rescan_quick || (g.l.race && !match_file(g.l.race, dp->d_name)))
-					crc = calc_crc32(dp->d_name);
-				else
- 					crc = 1;
+				{
+					int in_race = (g.l.race && (rb ? race_batch_has(rb, dp->d_name) : match_file(g.l.race, dp->d_name)));
+					if (!rescan_quick || !in_race)
+						crc = calc_crc32(dp->d_name);
+					else
+						crc = 1;
 
-				if (!S_ISDIR(fileinfo.st_mode)) {
-					if (strlen(g.v.file.name) > 0)
-						unlink_missing(g.v.file.name);
-					if (l > 44) {
-						if (crc == 1)
-							printf("\nFile: %s CHECKED", dp->d_name + l - 44);
+					if (!S_ISDIR(fileinfo.st_mode)) {
+						if (strlen(g.v.file.name) > 0)
+							dir_markers_unlink(dm, g.v.file.name);
+						if (l > 44) {
+							if (crc == 1)
+								printf("\nFile: %s CHECKED", dp->d_name + l - 44);
+							else
+								printf("\nFile: %s %.8x", dp->d_name + l - 44, crc);
+						} else {
+							if (crc == 1)
+								printf("\nFile: %-44s CHECKED", dp->d_name);
+							else
+								printf("\nFile: %-44s %.8x", dp->d_name, crc);
+						}
+					}
+					if(fflush(stdout))
+						d_log("rescan: ERROR: %s\n", strerror(errno));
+					if (!rescan_quick || !in_race || !fileexists(dp->d_name)) {
+						if (rb)
+							race_batch_put(rb, &g.v, crc, F_NOTCHECKED);
 						else
-							printf("\nFile: %s %.8x", dp->d_name + l - 44, crc);
-					} else {
-						if (crc == 1)
-							printf("\nFile: %-44s CHECKED", dp->d_name);
-						else
-							printf("\nFile: %-44s %.8x", dp->d_name, crc);
+							writerace(g.l.race, &g.v, crc, F_NOTCHECKED);
 					}
 				}
-				if(fflush(stdout))
-					d_log("rescan: ERROR: %s\n", strerror(errno));
-				if (!rescan_quick || (g.l.race && !match_file(g.l.race,	dp->d_name)) || !fileexists(dp->d_name))
-					writerace(g.l.race, &g.v, crc, F_NOTCHECKED);
 			}
+		}
+		if (rb) {
+			race_batch_flush(rb, g.l.race);
+			race_batch_free(rb);
+		}
+		dir_markers_free(dm);
 		}
 		printf("\n");
 		testfiles(&g.l, &g.v, 1);

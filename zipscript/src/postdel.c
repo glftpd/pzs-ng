@@ -260,6 +260,24 @@ main(int argc, char **argv)
 	strncpy(g.v.misc.current_path, g.l.path, sizeof(g.v.misc.current_path));
 	strncpy(g.v.misc.basepath, g.l.basepath, sizeof(g.v.misc.basepath));
 
+	/* Fast exit for untracked/nocheck dirs when no mirror dir exists yet */
+	if ((matchpath(nocheck_dirs, g.l.path) && rescan_nocheck_dirs_allowed == FALSE) ||
+	    (!matchpath(zip_dirs, g.l.path) && !matchpath(sfv_dirs, g.l.path) && !matchpath(group_dirs, g.l.path))) {
+		char mirror_probe[PATH_MAX];
+		struct stat mst;
+		if (snprintf(mirror_probe, sizeof(mirror_probe), storage "/%s", g.l.path) < (int)sizeof(mirror_probe) &&
+		    stat(mirror_probe, &mst) != 0) {
+			d_log("postdel: Untracked dir with no storage mirror - exiting early without lock\n");
+			ng_free(g.ui);
+			ng_free(g.gi);
+			closedir(dir);
+			closedir(parent);
+			if (remove_dot_debug_on_delete)
+				unlink(".debug");
+			return 0;
+		}
+	}
+
 	d_log("postdel: Creating directory to store racedata in\n");
 	maketempdir(g.l.path);
 
@@ -452,7 +470,6 @@ main(int argc, char **argv)
 				unlink(g.l.sample_incomplete);
 #endif
 		}
-		remove_from_race(g.l.race, g.v.file.name, &g.v);
 		break;
 	case 1: /* SFV */
 		ftype = g.v.misc.release_type;
@@ -533,7 +550,6 @@ main(int argc, char **argv)
 				_incomplete = 1;
 			}
 		}
-		remove_from_race(g.l.race, g.v.file.name, &g.v);
 		break;
 	case 4:
 		ftype = g.v.misc.release_type;
@@ -601,7 +617,6 @@ main(int argc, char **argv)
 	if (_incomplete == 1 && g.v.total.files > 0) {
 
 		g.v.misc.data_completed = 0;
-		getrelname(&g);
 		if (g.l.nfo_incomplete) {
 			if (findfileext(dir, ".nfo")) {
 				d_log("postdel: Removing missing-nfo indicator (if any)\n");
@@ -740,7 +755,7 @@ get_filetype_postdel(GLOBAL *g, char *ext)
 	}
 	if (!strcasecmp(ext, "sfv"))
 		return 1;
-	if (!clear_file(g->l.race, g->v.file.name))
+	if (!race_delete_entry(g->l.race, g->v.file.name))
 		return 4;
 	if (!strcasecmp(ext, "zip"))
 		return 0;

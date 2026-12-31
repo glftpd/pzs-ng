@@ -728,7 +728,16 @@ check_nocase_linkname(char *dirname, char *linkname)
 {
 	DIR		*dir;
 	struct dirent 	*dp;
-	int		namelength = strlen(linkname);
+	struct stat	 st;
+	char		 probe[PATH_MAX];
+	int		 namelength = strlen(linkname);
+
+	/* O(1) fast path: exact-case target directory already exists */
+	if (snprintf(probe, sizeof(probe), "%s/%s", dirname, linkname) < (int)sizeof(probe) &&
+	    lstat(probe, &st) == 0) {
+		d_log("check_nocase_linkname: exact-case hit: %s\n", linkname);
+		return linkname;
+	}
 
 	if ((dir = opendir(dirname)) == NULL) {
 		d_log("check_nocase_linkname: failed to open %s\n", dirname);

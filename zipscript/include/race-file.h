@@ -71,4 +71,17 @@ extern void create_dirlist(const char *, char *, const int);
 extern int filebanned_match(const char *);
 extern int lenient_compare(char *, char *);
 extern int read_headdata(const char *);
+extern int race_delete_entry(const char *, const char *);
+
+struct race_batch;
+extern struct race_batch *race_batch_open(const char *);
+extern int race_batch_has(const struct race_batch *, const char *);
+extern void race_batch_put(struct race_batch *, const struct VARS *, unsigned int, unsigned char);
+extern int race_batch_flush(struct race_batch *, const char *);
+extern void race_batch_free(struct race_batch *);
+
+struct dir_markers;
+extern struct dir_markers *dir_markers_scan(void);
+extern void dir_markers_unlink(const struct dir_markers *, const char *);
+extern void dir_markers_free(struct dir_markers *);
 #endif

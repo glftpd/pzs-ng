@@ -2497,3 +2497,277 @@ parse_sfv(char *sfvfile, GLOBAL *g, DIR *dir) {
 
 	return 0;
 }
+
+/* Single-pass removal of a file entry from racedata (returns 1 if removed, 0 otherwise) */
+int
+race_delete_entry(const char *path, const char *f)
+{
+	int		fd, dirty = 0, removed = 0;
+	size_t		nrecs, rem, i, kept = 0, cap = 0;
+	RACEDATA	buf[64], *tmprd = NULL;
+
+	if ((fd = open(path, O_RDONLY)) == -1) {
+		d_log("race_delete_entry: open(%s): %s\n", path, strerror(errno));
+		return 0;
+	}
+
+	for (;;) {
+		if (read_racedata_chunk(fd, buf, 64, &nrecs, &rem) == -1) {
+			d_log("race_delete_entry: read(%s): %s\n", path, strerror(errno));
+			close(fd);
+			free(tmprd);
+			return 0;
+		}
+		for (i = 0; i < nrecs; i++) {
+			buf[i].fname[NAMEMAX - 1] = '\0';
+#if (sfv_cleanup_lowercase)
+			if (strcasecmp(buf[i].fname, f) == 0) {
+#else
+			if (strcmp(buf[i].fname, f) == 0) {
+#endif
+				dirty = 1;
+				removed = 1;
+				continue;
+			}
+			if (append_racedata(&tmprd, &kept, &cap, &buf[i]) != 0) {
+				d_log("race_delete_entry: out of memory\n");
+				close(fd);
+				free(tmprd);
+				return 0;
+			}
+		}
+		if (rem != 0) {
+			dirty = 1;
+			break;
+		}
+		if (nrecs == 0)
+			break;
+	}
+
+	close(fd);
+
+	if (dirty && rewrite_racedata(path, tmprd, kept) != 0)
+		d_log("race_delete_entry: rewrite(%s): %s\n", path, strerror(errno));
+
+	free(tmprd);
+	return removed;
+}
+
+struct race_batch {
+	RACEDATA	*recs;
+	size_t		 len;
+	size_t		 cap;
+	struct sfvmap	 idx;	/* key (exact or lowercase fname) -> crc32 holds record index */
+	int		 dirty;
+};
+
+static char *
+race_batch_key(char *key, size_t size, const char *name)
+{
+	strlcpy(key, name, size);
+#if (sfv_cleanup_lowercase)
+	strtolower(key);
+#endif
+	return key;
+}
+
+struct race_batch *
+race_batch_open(const char *path)
+{
+	struct race_batch *rb;
+	int fd;
+	RACEDATA buf[64];
+	char key[NAMEMAX + 2];
+	size_t nrecs, rem, i;
+
+	rb = calloc(1, sizeof(*rb));
+	if (!rb)
+		return NULL;
+	if (!path || (fd = open(path, O_RDONLY)) == -1)
+		return rb;
+
+	for (;;) {
+		if (read_racedata_chunk(fd, buf, 64, &nrecs, &rem) == -1)
+			break;
+		for (i = 0; i < nrecs; i++) {
+			size_t pos = rb->len;
+			buf[i].fname[NAMEMAX - 1] = '\0';
+			if (append_racedata(&rb->recs, &rb->len, &rb->cap, &buf[i]) != 0) {
+				close(fd);
+				race_batch_free(rb);
+				return NULL;
+			}
+			if (sfvmap_put(&rb->idx, race_batch_key(key, sizeof(key), buf[i].fname), buf[i].fname, (unsigned int)pos) != 0) {
+				close(fd);
+				race_batch_free(rb);
+				return NULL;
+			}
+		}
+		if (rem != 0) {
+			rb->dirty = 1;
+			break;
+		}
+		if (nrecs == 0)
+			break;
+	}
+	close(fd);
+	return rb;
+}
+
+int
+race_batch_has(const struct race_batch *rb, const char *fname)
+{
+	char key[NAMEMAX + 2];
+	const struct sfventry *e;
+
+	if (!rb || !fname)
+		return 0;
+	e = sfvmap_get(&rb->idx, race_batch_key(key, sizeof(key), fname));
+	if (!e || e->crc32 >= rb->len)
+		return 0;
+	return (rb->recs[e->crc32].status == F_CHECKED &&
+		strncmp(rb->recs[e->crc32].fname, fname, NAME_MAX) == 0) ? 1 : 0;
+}
+
+void
+race_batch_put(struct race_batch *rb, const struct VARS *raceI, unsigned int crc, unsigned char status)
+{
+	RACEDATA rd;
+	char key[NAMEMAX + 2];
+	const struct sfventry *e;
+
+	if (!rb)
+		return;
+	bzero(&rd, sizeof(rd));
+	rd.status = status;
+	rd.crc32 = crc;
+	strlcpy(rd.fname, raceI->file.name, NAMEMAX);
+	strlcpy(rd.uname, raceI->user.name, 24);
+	strlcpy(rd.group, raceI->user.group, 24);
+	rd.size = raceI->file.size;
+	rd.speed = raceI->file.speed;
+	rd.start_time = raceI->total.start_time;
+
+	race_batch_key(key, sizeof(key), rd.fname);
+	e = sfvmap_get(&rb->idx, key);
+	if (e && e->crc32 < rb->len) {
+		rb->recs[e->crc32] = rd;
+		rb->dirty = 1;
+		return;
+	}
+	if (append_racedata(&rb->recs, &rb->len, &rb->cap, &rd) == 0) {
+		sfvmap_put(&rb->idx, key, rd.fname, (unsigned int)(rb->len - 1));
+		rb->dirty = 1;
+	}
+}
+
+int
+race_batch_flush(struct race_batch *rb, const char *path)
+{
+	if (!rb || !path || !rb->dirty)
+		return 0;
+	if (rewrite_racedata(path, rb->recs, rb->len) != 0)
+		return -1;
+	rb->dirty = 0;
+	return 0;
+}
+
+void
+race_batch_free(struct race_batch *rb)
+{
+	if (!rb)
+		return;
+	sfvmap_free(&rb->idx);
+	free(rb->recs);
+	free(rb);
+}
+
+struct dir_markers {
+	struct sfvmap map;
+};
+
+struct dir_markers *
+dir_markers_scan(void)
+{
+	struct dir_markers *dm;
+	DIR *dir;
+	struct dirent *dp;
+	char key[NAMEMAX + 8];
+
+	dm = calloc(1, sizeof(*dm));
+	if (!dm)
+		return NULL;
+	dir = opendir(".");
+	if (!dir) {
+		free(dm);
+		return NULL;
+	}
+	while ((dp = readdir(dir))) {
+		size_t dlen = strlen(dp->d_name);
+		if ((dlen > 8 && strcasecmp(dp->d_name + dlen - 8, "-missing") == 0) ||
+		    (dlen > 4 && strcasecmp(dp->d_name + dlen - 4, ".bad") == 0)) {
+			if (sfvmap_put(&dm->map, lenient_key(key, sizeof(key), dp->d_name), dp->d_name, 0) != 0) {
+				closedir(dir);
+				dir_markers_free(dm);
+				return NULL;
+			}
+		}
+	}
+	closedir(dir);
+	return dm;
+}
+
+void
+dir_markers_unlink(const struct dir_markers *dm, const char *s)
+{
+	char missing[NAMEMAX + 8], bad[NAMEMAX + 4], key[NAMEMAX + 8];
+	int need_missing, need_bad;
+	const struct sfventry *e;
+
+	if (!dm) {
+		unlink_missing((char *)s);
+		return;
+	}
+	snprintf(missing, sizeof(missing), "%s-missing", s);
+	need_missing = (unlink(missing) != 0);
+#if (sfv_cleanup_lowercase)
+	if (need_missing) {
+		strtolower(missing);
+		need_missing = (unlink(missing) != 0);
+	}
+#endif
+	snprintf(bad, sizeof(bad), "%s.bad", s);
+	need_bad = (unlink(bad) != 0);
+#if (sfv_cleanup_lowercase)
+	if (need_bad) {
+		strtolower(bad);
+		need_bad = (unlink(bad) != 0);
+	}
+#endif
+#if (sfv_lenient || sfv_cleanup_lowercase)
+	if (need_missing && dm->map.len) {
+		e = sfvmap_get(&dm->map, lenient_key(key, sizeof(key), missing));
+		if (e)
+			unlink(e->fname);
+	}
+	if (need_bad && dm->map.len) {
+		e = sfvmap_get(&dm->map, lenient_key(key, sizeof(key), bad));
+		if (e)
+			unlink(e->fname);
+	}
+#else
+	(void)key;
+	(void)e;
+	(void)need_missing;
+	(void)need_bad;
+#endif
+}
+
+void
+dir_markers_free(struct dir_markers *dm)
+{
+	if (!dm)
+		return;
+	sfvmap_free(&dm->map);
+	free(dm);
+}

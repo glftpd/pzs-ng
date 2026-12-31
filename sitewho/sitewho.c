@@ -346,10 +346,16 @@ showusers(int n, int mode, char *ucomp, char raw)
 		/* glftpd-written shm is attached read-only; work on a writable copy and
 		 * terminate the string fields so a non-NUL-terminated field cannot over-read */
 		struct ONLINE u = user[x];
+		char filename_buf[sizeof(u.status)];
+		size_t fnlen = sizeof(filename_buf);
+
 		u.username[sizeof(u.username) - 1] = '\0';
 		u.tagline[sizeof(u.tagline) - 1] = '\0';
 		u.status[sizeof(u.status) - 1] = '\0';
 		u.currentdir[sizeof(u.currentdir) - 1] = '\0';
+
+		if (mode > 0 && raw != 3 && (!ucomp || strcmp(ucomp, u.username) != 0))
+			continue;
 
 		maskchar = ' ';
 		mask = noshow = 0;
@@ -368,10 +374,7 @@ showusers(int n, int mode, char *ucomp, char raw)
 					mask++;
 			}
 		}
-		size_t fnlen = (strplen(u.status) > 5) ? (size_t)(strplen(u.status) - 5) + 1 : 1;
-		filename = malloc(fnlen);
-		if (!filename)
-			continue;
+		filename = filename_buf;
 		filename[0] = '\0';
 
 		if ((!strncasecmp(u.status, "STOR ", 5) ||
@@ -418,34 +421,36 @@ showusers(int n, int mode, char *ucomp, char raw)
 					 (tstop.tv_usec - u.tstart.tv_usec) / 1000000.;
 			mb_xfered = 0;
 
-			snprintf(realfile, sizeof(realfile), "%s", u.currentdir);
+			if (raw != 3) {
+				snprintf(realfile, sizeof(realfile), "%s", u.currentdir);
 
-			/*
-			 * Dirty way to get around the fact that the buffered
-			 * reading will change u.currentdir to not
-			 * include filename once it's done reading the entire
-			 * file "to memory". This means u.currentdir in
-			 * fact will be _currentdir_ and this cannot tell us
-			 * a true filesize since it's calculated from
-			 * filesize(/site/incoming/path) - w/o filename :(
-			 */
-			my_filesize = filesize(realfile);
-			if (my_filesize < u.bytes_xfer) {
-				my_filesize = u.bytes_xfer;
+				/*
+				 * Dirty way to get around the fact that the buffered
+				 * reading will change u.currentdir to not
+				 * include filename once it's done reading the entire
+				 * file "to memory". This means u.currentdir in
+				 * fact will be _currentdir_ and this cannot tell us
+				 * a true filesize since it's calculated from
+				 * filesize(/site/incoming/path) - w/o filename :(
+				 */
+				my_filesize = filesize(realfile);
+				if (my_filesize < u.bytes_xfer) {
+					my_filesize = u.bytes_xfer;
+				}
+				if (my_filesize <= 0)
+					my_filesize = 1;
+				pct = (u.bytes_xfer * 1. / my_filesize) * 100;
+				i = (int)(15 * u.bytes_xfer * 1. / my_filesize);
+				if (i < 0)
+					i = 0;
+				if (i > 15)
+					i = 15;
+
+				bar[i] = 0;
+
+				for (m = 0; m < i; m++)
+					bar[m] = 'x';
 			}
-			if (my_filesize <= 0)
-				my_filesize = 1;
-			pct = (u.bytes_xfer * 1. / my_filesize) * 100;
-			i = (int)(15 * u.bytes_xfer * 1. / my_filesize);
-			if (i < 0)
-				i = 0;
-			if (i > 15)
-				i = 15;
-
-			bar[i] = 0;
-
-			for (m = 0; m < i; m++)
-				bar[m] = 'x';
 			speed = (elapsed > 0.0) ? (u.bytes_xfer / 1024. / elapsed) : 0.0;
 
 			if (debug) {
@@ -569,7 +574,6 @@ showusers(int n, int mode, char *ucomp, char raw)
 				onlineusers++;
 
 		}
-		free(filename);
 	}
 }
 
