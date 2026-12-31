@@ -16,19 +16,32 @@ rm -rf "$cldir"
 mkdir -p "$cldir/Live.Release-GRP"
 echo keep > "$cldir/regular.txt"
 ln -s "Live.Release-GRP" "$cldir/(incomplete)-Live.Release-GRP"
+ln -s "$cldir/Live.Release-GRP" "$cldir/(incomplete)-LiveAbs.Release-GRP"
 ln -s "Gone.Release-GRP" "$cldir/(incomplete)-Gone.Release-GRP"
 noasan "cleanup removes dangling symlink in current dir" sh -c "cd '$cldir' && '$BIN/cleanup'"
 ok "[ ! -L '$cldir/(incomplete)-Gone.Release-GRP' ]" "cleanup removed broken symlink"
 ok "[ -L '$cldir/(incomplete)-Live.Release-GRP' ]" "cleanup preserved live symlink"
+ok "[ -L '$cldir/(incomplete)-LiveAbs.Release-GRP' ]" "cleanup preserved live absolute symlink"
 ok "[ -f '$cldir/regular.txt' ]" "cleanup preserved regular file"
 
-# cleanup view mode (argument starting with '/') must not delete broken symlinks
+# cleanup view mode (argument starting with '/') must not delete broken symlinks or read OOB on short symlink targets
 mkdir -p "$SITE/test"
 ln -sfn "Definitely.Gone-GRP" "$SITE/test/(incomplete)-Definitely.Gone-GRP"
+ln -sfn "/tmp" "$SITE/test/(incomplete)-ShortTarget-GRP"
 noasan "cleanup view mode runs clean" "$BIN/cleanup" /
 ok "[ -L '$SITE/test/(incomplete)-Definitely.Gone-GRP' ]" "cleanup view mode kept broken symlink"
-rm -f "$SITE/test/(incomplete)-Definitely.Gone-GRP"
+rm -f "$SITE/test/(incomplete)-Definitely.Gone-GRP" "$SITE/test/(incomplete)-ShortTarget-GRP"
 rm -rf "$cldir"
+
+# 2b. racestats: reads sfvdata (not g.l.path) and strips trailing slash on argv[1]
+rsd=$(mkrel test RaceStats.Rel-GRP)
+echo part1 > "$rsd/f.r01"; echo part2 > "$rsd/f.r02"
+printf 'f.r01 %s\r\nf.r02 %s\r\n' "$(crc32hex "$rsd/f.r01")" "$(crc32hex "$rsd/f.r02")" > "$rsd/rel.sfv"
+rm -f "$rsd/f.r02"
+run_zs rel.sfv "$rsd" 0 >/dev/null 2>&1
+upload "$rsd" f.r01 >/dev/null 2>&1
+noasan "racestats runs clean with trailing slash" sh -c "cd / && '$BIN/racestats' '${rsd#/}/'"
+ok "grep -qE '(\{RaceStats\.Rel-GRP\} \{1\} \{2\}|RaceStats\.Rel-GRP/1/2)' '$WORK/_out'" "racestats stripped trailing slash and read expected file count from sfvdata"
 
 # 3. audiosort: stock binary smoke test + enabled sort-symlink verification
 d=$(mkrel incoming/mp3 Sort_Artist-Sort_Album-2010-GRP)
@@ -180,6 +193,13 @@ if [ -x "$TREE/sitewho/sitewho" ]; then
 	cp "$TREE/sitewho/sitewho" "$swdir/sitewho"
 	printf 'glrootpath = %s\ngrp_path = /nonexistent/group\nipc_key = 0x0000DEAD\n' "$swdir" > "$swdir/sitewho.conf"
 	noasan "sitewho with missing grp_path does not read uninitialized memory" "$swdir/sitewho" --raw
+	# short final line (< 17 bytes) + omitted string options with debug = 1 must not heap-over-read or pass NULL to printf
+	printf 'debug = 1\n' > "$swdir/sitewho.conf"
+	noasan "sitewho short config with debug=1 does not heap-over-read" "$swdir/sitewho" --raw
+	# directive starting at byte offset 32 (32-byte first line) must not have its first char stripped
+	printf 'glrootpath = /12345678901234567\nheaderfile = /my_hdr\ndebug = 1\n' > "$swdir/sitewho.conf"
+	noasan "sitewho parses directive at file offset 32" "$swdir/sitewho" --raw
+	ok "grep -q 'DEBUG: header=\"/my_hdr\"' '$WORK/_out'" "sitewho preserved headerfile key at byte offset 32"
 	rm -rf "$swdir"
 fi
 

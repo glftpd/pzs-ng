@@ -78,15 +78,15 @@ main(int argc, char **argv)
 	snprintf(g.l.path, PATH_MAX, "%s", argv[1]);
 
 	n = strlen(g.l.path);
-	if (g.l.path[n] == '/') {
-		g.l.path[n] = 0;
+	if (n > 0 && g.l.path[n - 1] == '/') {
+		g.l.path[n - 1] = 0;
 	}
 	if (chdir(g.l.path))
 		goto END;
 
 	getrelname(&g);
 
-	if (snprintf(g.l.race, PATH_MAX, storage "/%s/racedata", argv[1]) >= PATH_MAX) {
+	if (snprintf(g.l.race, PATH_MAX, storage "/%s/racedata", g.l.path) >= PATH_MAX) {
 		printf("%s: invalid path argument: %s\n", argv[0], argv[1]);
 		goto END;
 	}
@@ -94,14 +94,13 @@ main(int argc, char **argv)
 		goto END;
 
 	readrace(g.l.race, &g.v, g.ui, g.gi);
-	if (snprintf(g.l.sfv, PATH_MAX, storage "/%s/sfvdata", argv[1]) >= PATH_MAX) {
+	if (snprintf(g.l.sfv, PATH_MAX, storage "/%s/sfvdata", g.l.path) >= PATH_MAX) {
 		printf("%s: invalid path argument: %s\n", argv[0], argv[1]);
 		goto END;
 	}
 
 	if (!fileexists(g.l.sfv)) {
-		if (fileexists(g.l.sfv)) {
-//			g.v.total.files = read_diz("file_id.diz");
+		if (fileexists("file_id.diz")) {
 			g.v.total.files = read_diz();
 			g.v.total.files_missing += g.v.total.files;
 		} else {
@@ -109,7 +108,7 @@ main(int argc, char **argv)
 			g.v.total.files_missing = 0;
 		}
 	} else {
-		readsfv(g.l.path, &g.v, 0);
+		readsfv(g.l.sfv, &g.v, 0);
 	}
 
 	sortstats(&g.v, g.ui, g.gi);

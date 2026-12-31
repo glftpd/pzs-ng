@@ -102,7 +102,8 @@ main(int argc, char **argv)
 		}
 	}
 	if ((shmid = shmget((key_t) strtoll(ipckey, NULL, 16), 0, 0)) == -1) {
-		if (argc == 1 || (raw_output)) {
+		char *target_user = (user_idx < argc) ? argv[user_idx] : NULL;
+		if (!target_user || raw_output == 3) {
 			if (!raw_output && strlen(header))
 				show(header);
 			showtotals(raw_output);
@@ -110,11 +111,11 @@ main(int argc, char **argv)
 				show(footer);
 		} else {
 			if (!raw_output)
-				printf("\002%s\002 is not online\n", argv[user_idx]);
+				printf("\002%s\002 is not online\n", target_user);
 			else
-				printf("\"ERROR\" \"User %s not online.\"\n", argv[user_idx]);
+				printf("\"ERROR\" \"User %s not online.\"\n", target_user);
 		}
-		exit(0);
+		goto cleanup;
 	}
 	if ((user = (struct ONLINE *)shmat(shmid, NULL, SHM_RDONLY)) == (struct ONLINE *)-1) {
 		if (!raw_output)
@@ -132,34 +133,32 @@ main(int argc, char **argv)
 	if (argc == 1 && (!raw_output) && strlen(header))
 		show(header);
 
-	totusers = (ipcbuf.shm_segsz / sizeof(struct ONLINE));
-	if (raw_output < 2)
-		showusers((totusers > maxusers ? maxusers : totusers), argc - raw_output - 1, argv[user_idx], raw_output);
-	else if (argc == 1)
-		showusers((totusers > maxusers ? maxusers : totusers), argc - 1, argv[user_idx], raw_output);
-	else if (raw_output == 3)
-		showusers((totusers > maxusers ? maxusers : totusers), argc - 2, argv[user_idx], raw_output);
-	else
-		showusers((totusers > maxusers ? maxusers : totusers), 0, argv[user_idx], raw_output);
+	{
+		char *target_user = (user_idx < argc) ? argv[user_idx] : NULL;
+		int mode = target_user ? 1 : 0;
 
+		totusers = (ipcbuf.shm_segsz / sizeof(struct ONLINE));
+		showusers((totusers > maxusers ? maxusers : totusers), mode, target_user, raw_output);
 
-	if (argc == 1 || raw_output == 3) {
-		showtotals(raw_output);
-		if (!raw_output && strlen(footer))
-			show(footer);
-	} else {
-		if (!onlineusers) {
-			if (!raw_output)
-				printf("\002%s\002 is not online\n", argv[user_idx]);
-			else
-				printf("\"ERROR\" \"User %s not online.\"\n", argv[user_idx]);
-		}
+		if (!target_user || raw_output == 3) {
+			showtotals(raw_output);
+			if (!raw_output && strlen(footer))
+				show(footer);
+		} else {
+			if (!onlineusers) {
+				if (!raw_output)
+					printf("\002%s\002 is not online\n", target_user);
+				else
+					printf("\"ERROR\" \"User %s not online.\"\n", target_user);
+			}
 #ifndef _WITH_ALTWHO
-		else if (!raw_output) {
-			printf("\n");
-		}
+			else if (!raw_output) {
+				printf("\n");
+			}
 #endif
+		}
 	}
+cleanup:
 	buffer_groups(glgroup, gnum);
 	if (footer != def_footer)
 		free(footer);
@@ -621,94 +620,125 @@ readconfig(char *arg)
 
 	if ((cfgfile = fopen(tmp, "r")) == NULL) {
 		printf("Config file does not exist (%s)\n", tmp);
+		free(tmp);
 		exit(0);
 	}
 	if (fstat(fileno(cfgfile), &filestat) == -1 || filestat.st_size <= 0) {
 		printf("Config file does not exist (%s)\n", tmp);
 		fclose(cfgfile);
+		free(tmp);
 		exit(0);
 	}
 	if ((buf = malloc(filestat.st_size)) == NULL) {
 		printf("Out of memory reading %s\n", tmp);
+		fclose(cfgfile);
+		free(tmp);
 		exit(0);
 	}
 	*buf = 0;
-	if (!fread(buf, 1, filestat.st_size, cfgfile)) {
-		printf("Failed to fread() %s: %s\n", tmp, strerror(errno));
-	}
-	fclose(cfgfile);
-	free(tmp);
+	{
+		size_t nread = fread(buf, 1, filestat.st_size, cfgfile);
+		fclose(cfgfile);
+		if (nread == 0) {
+			printf("Failed to fread() %s: %s\n", tmp, strerror(errno));
+			free(tmp);
+			free(buf);
+			return;
+		}
+		free(tmp);
 
-	for (n = 0; n < filestat.st_size; n++) {
-		switch (*(buf + n)) {
-		case '\n':
-			if (b_w > l_b && e_w > l_b && b_w > e_c) {
-				tmp = malloc(n - b_w + 1);
-				memcpy(tmp, buf + b_w, n - b_w);
-				*(tmp + n - b_w) = 0;
+		for (n = 0; n < (int)nread; n++) {
+			switch (*(buf + n)) {
+			case '\n':
+				if (b_w > l_b && e_w > l_b && b_w > e_c) {
+					size_t keylen = (size_t)(e_w - l_b);
+					tmp = malloc(n - b_w + 1);
+					if (!tmp)
+						break;
+					memcpy(tmp, buf + b_w, n - b_w);
+					*(tmp + n - b_w) = 0;
 
-				if (!memcmp(buf + l_b, "headerfile", 10))
-					header = tmp;
-				else if (!memcmp(buf + l_b, "footerfile", 10))
-					footer = tmp;
-				else if (!memcmp(buf + l_b, "maskeddirectories", 17))
-					mpaths = tmp;
-				else if (!memcmp(buf + l_b, "hiddenusers", 11))
-					husers = tmp;
-				else if (!memcmp(buf + l_b, "hiddengroups", 12))
-					hgroups = tmp;
-				else if (!memcmp(buf + l_b, "glrootpath", 10))
-					glpath = tmp;
-				else if (!memcmp(buf + l_b, "ipc_key", 7))
-					ipckey = tmp;
-				else if (!memcmp(buf + l_b, "grp_path", 8))
-					glgroup = tmp;
-				else if (!memcmp(buf + l_b, "case_insensitive", 16))
-					nocase = tmp;
-				else if (!memcmp(buf + l_b, "count_hidden", 12))
-					count_hidden = tmp;
-				else {
-					if (!memcmp(buf + l_b, "seeallflags", 11))
-						showall = compareflags(getenv("FLAGS"), tmp);
-					else if (!memcmp(buf + l_b, "maxusers", 8))
-						maxusers = atoi(tmp);
-					else if (!memcmp(buf + l_b, "idle_barrier", 12))
-						idle_barrier = atoi(tmp);
-					else if (!memcmp(buf + l_b, "speed_threshold", 15))
-						threshold = atoi(tmp);
-					else if (!memcmp(buf + l_b, "debug", 5))
-						debug = atoi(tmp);
-					free(tmp);
+#define KEY_EQ(lit) (keylen == sizeof(lit) - 1 && !memcmp(buf + l_b, (lit), sizeof(lit) - 1))
+#define SET_STR(dst) do { free(dst); (dst) = tmp; } while (0)
+					if (KEY_EQ("headerfile"))
+						SET_STR(header);
+					else if (KEY_EQ("footerfile"))
+						SET_STR(footer);
+					else if (KEY_EQ("maskeddirectories"))
+						SET_STR(mpaths);
+					else if (KEY_EQ("hiddenusers"))
+						SET_STR(husers);
+					else if (KEY_EQ("hiddengroups"))
+						SET_STR(hgroups);
+					else if (KEY_EQ("glrootpath"))
+						SET_STR(glpath);
+					else if (KEY_EQ("ipc_key"))
+						SET_STR(ipckey);
+					else if (KEY_EQ("grp_path"))
+						SET_STR(glgroup);
+					else if (KEY_EQ("case_insensitive"))
+						SET_STR(nocase);
+					else if (KEY_EQ("count_hidden"))
+						SET_STR(count_hidden);
+					else {
+						if (KEY_EQ("seeallflags"))
+							showall = compareflags(getenv("FLAGS"), tmp);
+						else if (KEY_EQ("maxusers"))
+							maxusers = atoi(tmp);
+						else if (KEY_EQ("idle_barrier"))
+							idle_barrier = atoi(tmp);
+						else if (KEY_EQ("speed_threshold"))
+							threshold = atoi(tmp);
+						else if (KEY_EQ("debug"))
+							debug = atoi(tmp);
+						free(tmp);
+					}
+#undef SET_STR
+#undef KEY_EQ
 				}
+				l_b = n + 1;
+				b_w = 0;
+				break;
+			case '=':
+				if (!e_c && !b_w) {
+					if (e_w <= l_b)
+						e_w = n;
+					e_c = n;	/* Only one '=' char per line
+							 * counts */
+					b_w = n + 1;
+				}
+				break;
+			case '\t':
+			case ' ':
+				if (l_b == n)
+					l_b++;	/* Remove spaces from beginning of
+						 * the line */
+				else if (e_w <= l_b)
+					e_w = n;	/* End of first word */
+				else if (e_c)
+					b_w = n + 1;	/* Beginning of second word */
+				break;
+			default:
+				e_c = 0;
 			}
-			l_b = n + 1;
-			b_w = 0;
-			break;
-		case '=':
-			if (!e_c && !b_w) {
-				e_c = n;	/* Only one '=' char per line
-						 * counts */
-				b_w = n + 1;
-			}
-			break;
-		case '\t':
-		case ' ':
-			if (l_b == ' ' || l_b == '\t')
-				l_b++;	/* Remove spaces from beginning of
-					 * the line */
-			else if (e_w <= l_b)
-				e_w = n;	/* End of first word */
-			else if (e_c)
-				b_w = n + 1;	/* Beginning of second word */
-			break;
-		default:
-			e_c = 0;
 		}
 	}
 	free(buf);
 
 	if (debug) {
-		printf("DEBUG: glversion=\"%d\"\nDEBUG: header=\"%s\"\nDEBUG: footer=\"%s\"\nDEBUG: mpaths=\"%s\"\nDEBUG: husers=\"%s\"\nDEBUG: hgroups=\"%s\"\nDEBUG: glpath=\"%s\"\nDEBUG: ipckey=\"%s\"\nDEBUG: glgroup=\"%s\"\nDEBUG: nocase=\"%s\"\nDEBUG: count_hidden=\"%s\"\nDEBUG: showall=\"%d\"\nDEBUG: maxusers=\"%d\"\nDEBUG: idle_barrier=\"%d\"\nDEBUG: threshold=\"%d\"\n", glversion, header, footer, mpaths, husers, hgroups, glpath, ipckey, glgroup, nocase, count_hidden, showall, maxusers, idle_barrier, threshold);
+		printf("DEBUG: glversion=\"%d\"\nDEBUG: header=\"%s\"\nDEBUG: footer=\"%s\"\nDEBUG: mpaths=\"%s\"\nDEBUG: husers=\"%s\"\nDEBUG: hgroups=\"%s\"\nDEBUG: glpath=\"%s\"\nDEBUG: ipckey=\"%s\"\nDEBUG: glgroup=\"%s\"\nDEBUG: nocase=\"%s\"\nDEBUG: count_hidden=\"%s\"\nDEBUG: showall=\"%d\"\nDEBUG: maxusers=\"%d\"\nDEBUG: idle_barrier=\"%d\"\nDEBUG: threshold=\"%d\"\n",
+		       glversion,
+		       header ? header : "(unset)",
+		       footer ? footer : "(unset)",
+		       mpaths ? mpaths : "(unset)",
+		       husers ? husers : "(unset)",
+		       hgroups ? hgroups : "(unset)",
+		       glpath ? glpath : "(unset)",
+		       ipckey ? ipckey : "(unset)",
+		       glgroup ? glgroup : "(unset)",
+		       nocase ? nocase : "(unset)",
+		       count_hidden ? count_hidden : "(unset)",
+		       showall, maxusers, idle_barrier, threshold);
 	}
 
 //	if (filesize("") == 1)
