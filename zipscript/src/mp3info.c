@@ -163,16 +163,11 @@ get_next_header(mp3info * mp3)
  * Get next MP3 frame header. Return codes: positive value = Frame Length of
  * this header 0 = No, we did not retrieve a valid frame header
  */
-int 
-get_header(FILE * file, mp3header * header)
+static int
+parse_header_bytes(const unsigned char buffer[FRAME_HEADER_SIZE], mp3header *header)
 {
-	unsigned char	buffer[FRAME_HEADER_SIZE];
-	int		fl;
+	int fl;
 
-	if (fread(&buffer, FRAME_HEADER_SIZE, 1, file) < 1) {
-		header->sync = 0;
-		return 0;
-	}
 	header->sync = (((int)buffer[0] << 4) | ((int)(buffer[1] & 0xE0) >> 4));
 	if (buffer[1] & 0x10)
 		header->version = (buffer[1] >> 3) & 1;
@@ -195,6 +190,18 @@ get_header(FILE * file, mp3header * header)
 	header->emphasis = (buffer[3]) & 0x3;
 
 	return ((fl = frame_length(header)) >= MIN_FRAME_SIZE ? fl : 0);
+}
+
+int 
+get_header(FILE * file, mp3header * header)
+{
+	unsigned char	buffer[FRAME_HEADER_SIZE];
+
+	if (fread(&buffer, FRAME_HEADER_SIZE, 1, file) < 1) {
+		header->sync = 0;
+		return 0;
+	}
+	return parse_header_bytes(buffer, header);
 }
 
 int 
@@ -337,23 +344,101 @@ unpad(char *string)
 	return string;
 }
 
-void
-get_mp3_info(char *f, struct audio *audio)
+static void
+scan_mp3_frames_buffered(mp3info *mp3, off_t data_start, int frame_type[15], int *frames_out)
 {
-	int		fullscan = 1;
+	unsigned char	*buf;
+	size_t		buf_cap = 65536;
+	size_t		buf_len = 0, buf_pos = 0;
+	off_t		file_pos = data_start;
+	int		frames = 0;
 
+	if (fseeko(mp3->file, data_start, SEEK_SET) != 0)
+		return;
+	buf = malloc(buf_cap);
+	if (!buf) {
+		int _bitrate;
+		while ((_bitrate = get_next_header(mp3))) {
+			int br_idx = 15 - _bitrate;
+			if (br_idx >= 1 && br_idx <= 14) {
+				frame_type[br_idx]++;
+				frames++;
+			}
+		}
+		*frames_out = frames;
+		return;
+	}
+
+	while (file_pos + FRAME_HEADER_SIZE <= mp3->datasize) {
+		size_t avail = buf_len - buf_pos;
+		if (avail < FRAME_HEADER_SIZE) {
+			size_t got;
+			if (avail > 0)
+				memmove(buf, buf + buf_pos, avail);
+			buf_pos = 0;
+			got = fread(buf + avail, 1, buf_cap - avail, mp3->file);
+			buf_len = avail + got;
+			if (buf_len < FRAME_HEADER_SIZE)
+				break;
+		}
+
+		if (buf[buf_pos] != 0xFF) {
+			unsigned char *ff = memchr(buf + buf_pos, 0xFF, buf_len - buf_pos);
+			if (!ff) {
+				file_pos += (off_t)(buf_len - buf_pos);
+				buf_pos = buf_len;
+				continue;
+			}
+			file_pos += (off_t)(ff - (buf + buf_pos));
+			buf_pos = (size_t)(ff - buf);
+			continue;
+		}
+
+		{
+			mp3header h;
+			int fl = parse_header_bytes(buf + buf_pos, &h);
+			if (fl > 0) {
+				int br_idx = h.bitrate;
+				if (br_idx >= 1 && br_idx <= 14) {
+					frame_type[br_idx]++;
+					frames++;
+				}
+				file_pos += fl;
+				if ((size_t)fl <= buf_len - buf_pos) {
+					buf_pos += (size_t)fl;
+				} else {
+					off_t skip = (off_t)fl - (off_t)(buf_len - buf_pos);
+					buf_pos = buf_len = 0;
+					if (file_pos + FRAME_HEADER_SIZE > mp3->datasize ||
+					    fseeko(mp3->file, skip, SEEK_CUR) != 0)
+						break;
+				}
+			} else {
+				/* Matches get_next_header(): get_header() consumed 4 bytes on failure */
+				file_pos += FRAME_HEADER_SIZE;
+				buf_pos += FRAME_HEADER_SIZE;
+			}
+		}
+	}
+
+	free(buf);
+	*frames_out = frames;
+}
+
+void
+get_mp3_info_at(char *f, struct audio *audio, off_t start_offset)
+{
 	FILE           *fp;
 	mp3info		mp3;
 
 	int		frame_type [15] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 	float		seconds = 0, total_rate = 0;
 	int		frames = 0, frame_types = 0, frames_so_far = 0;
-	int		l         , vbr_median = -1;
-	int		_bitrate   , lastrate;
+	int		vbr_median = -1;
 	int		counter = 0;
 	mp3header	header;
 	struct stat	filestat;
-	off_t		sample_pos, data_start = 0;
+	off_t		data_start = 0;
 
 	if (!(fp = fopen(f, "rb"))) {
 		return;
@@ -370,45 +455,14 @@ get_mp3_info(char *f, struct audio *audio)
 	mp3.datasize = filestat.st_size;
 	get_id3(&mp3, audio);
 
-	if (fullscan == 0) {
-		if (get_first_header(&mp3, 0L)) {
-			data_start = ftell(mp3.file);
-			lastrate = 15 - mp3.header.bitrate;
-			while ((counter < NUM_SAMPLES) && lastrate) {
-				sample_pos = (counter * (mp3.datasize / NUM_SAMPLES + 1)) + data_start;
-				if (get_first_header(&mp3, sample_pos)) {
-					_bitrate = 15 - mp3.header.bitrate;
-				} else {
-					_bitrate = -1;
-				}
-				if (_bitrate != lastrate) {
-					mp3.vbr = 1;
-					if (fullscan == 0) {
-						counter = NUM_SAMPLES;
-						fullscan = 1;
-					}
-				}
-				lastrate = _bitrate;
-				counter++;
-			}
-			if (!(fullscan == 1)) {
-				mp3.frames = (mp3.datasize - data_start) / (l = frame_length(&mp3.header));
-				mp3.seconds = (int)((float)(frame_length(&mp3.header) * mp3.frames) /
-						    (float)(header_bitrate(&mp3.header) * 125) + 0.5);
-				mp3.vbr_average = (float)header_bitrate(&mp3.header);
-			}
-		}
-	}
-	if (fullscan == 1) {
-		if (get_first_header(&mp3, 0L)) {
-			data_start = ftell(mp3.file);
-			while ((_bitrate = get_next_header(&mp3))) {
-				int br_idx = 15 - _bitrate;
-				if (br_idx >= 1 && br_idx <= 14) {
-					frame_type[br_idx]++;
-					frames++;
-				}
-			}
+	if (start_offset < 0 || start_offset > mp3.datasize)
+		start_offset = 0;
+
+	if (get_first_header(&mp3, (int)start_offset) ||
+	    (start_offset > 0 && get_first_header(&mp3, 0))) {
+		data_start = ftello(mp3.file);
+		if (data_start >= 0) {
+			scan_mp3_frames_buffered(&mp3, data_start, frame_type, &frames);
 			memcpy(&header, &(mp3.header), sizeof(mp3header));
 			for (counter = 1; counter < 15; counter++) {
 				if (frame_type[counter]) {
@@ -438,8 +492,12 @@ get_mp3_info(char *f, struct audio *audio)
 	fclose(mp3.file);
 	if ((mp3.vbr || *audio->bitrate == '0') && mp3.vbr_average > 0.0f)
 		snprintf(audio->bitrate, sizeof(audio->bitrate), "%.0f", (mp3.vbr_average));
-//	audio->is_vbr = mp3.vbr;
-//	return mp3.vbr_average;
+}
+
+void
+get_mp3_info(char *f, struct audio *audio)
+{
+	get_mp3_info_at(f, audio, 0);
 }
 
 /*

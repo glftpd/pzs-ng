@@ -802,13 +802,17 @@ main(int argc, char **argv)
 				exit_value = 2;
 				break;
 			} else {
-#if (test_for_password || extract_nfo)
-				if ((!findfileextcount(dir, ".nfo") ||
-				  findfileextcount(dir, ".zip")) && !mkdir(".unzipped", 0777)) {
+				int extracted_unzipped = 0;
+#if (test_for_password || extract_nfo || zip_clean)
+				int nfo_cnt = findfileextcount(dir, ".nfo");
+				int need_extract = (test_for_password || zip_clean || (extract_nfo && !nfo_cnt));
+
+				if (need_extract && !mkdir(".unzipped", 0777)) {
 					char uzfn[NAME_MAX + 3]; snprintf(uzfn, sizeof(uzfn), "./%s", g.v.file.name);
 					char *unzip_args[] = { unzip_bin, "-qqjo", uzfn, "-d", ".unzipped", NULL };
 
 					zip_status = execute_argv(unzip_args);
+					extracted_unzipped = 1;
 				} else {
 					char uzfn[NAME_MAX + 3]; snprintf(uzfn, sizeof(uzfn), "./%s", g.v.file.name);
 					char *unzip_args[] = { unzip_bin, "-qqt", uzfn, NULL };
@@ -840,11 +844,12 @@ main(int argc, char **argv)
 					if (exit_value < 2)
 						writelog(&g, error_msg, bad_file_zip_type);
 					exit_value = 2;
-					removedir(".unzipped");
+					if (extracted_unzipped)
+						removedir(".unzipped");
 					break;
 				}
 #if (test_for_password || extract_nfo || zip_clean)
-				if ((!findfileextcount(dir, ".nfo") || findfileextcount(dir, ".zip")) && check_zipfile(".unzipped", g.v.file.name, findfileextcount(dir, ".nfo"))) {
+				if (extracted_unzipped && check_zipfile(".unzipped", g.v.file.name, nfo_cnt)) {
 					d_log("zipscript-c: File %s is password protected.\n", g.v.file.name);
 					strlcpy(g.v.misc.error_msg, BAD_ZIP, sizeof(g.v.misc.error_msg));
 					mark_as_bad(g.v.file.name);
@@ -858,38 +863,38 @@ main(int argc, char **argv)
 
 				}
 #endif
-			}
-			d_log("zipscript-c: Integrity ok\n");
-			printf(zipscript_zip_ok);
+				d_log("zipscript-c: Integrity ok\n");
+				printf(zipscript_zip_ok);
 
-			if ((matchpath(zip_dirs, g.l.path)) || (matchpath(group_dirs, g.l.path))  ) {
-				g.v.misc.write_log = 1;
-				d_log("zipscript-c: Directory matched with zip_dirs/group_dirs\n");
-			} else {
-				d_log("zipscript-c: WARNING! Directory did not match with zip_dirs/group_dirs\n");
-				if (strict_path_match == TRUE) {
-					d_log("zipscript-c: Strict mode on - exiting\n");
-					snprintf(g.v.misc.error_msg, sizeof(g.v.misc.error_msg), UNKNOWN_FILE, fileext);
-					mark_as_bad(g.v.file.name);
-					write_log = g.v.misc.write_log;
+				if ((matchpath(zip_dirs, g.l.path)) || (matchpath(group_dirs, g.l.path))  ) {
 					g.v.misc.write_log = 1;
-					error_msg = convert(&g.v, g.ui, g.gi, bad_file_msg);
-					if (exit_value < 2)
-						writelog(&g, error_msg, bad_file_wrongdir_type);
-					exit_value = 2;
-					break;
+					d_log("zipscript-c: Directory matched with zip_dirs/group_dirs\n");
+				} else {
+					d_log("zipscript-c: WARNING! Directory did not match with zip_dirs/group_dirs\n");
+					if (strict_path_match == TRUE) {
+						d_log("zipscript-c: Strict mode on - exiting\n");
+						snprintf(g.v.misc.error_msg, sizeof(g.v.misc.error_msg), UNKNOWN_FILE, fileext);
+						mark_as_bad(g.v.file.name);
+						write_log = g.v.misc.write_log;
+						g.v.misc.write_log = 1;
+						error_msg = convert(&g.v, g.ui, g.gi, bad_file_msg);
+						if (exit_value < 2)
+							writelog(&g, error_msg, bad_file_wrongdir_type);
+						exit_value = 2;
+						break;
+					}
 				}
-			}
-			if (!fileexists("file_id.diz")) {
-				d_log("zipscript-c: file_id.diz does not exist, trying to extract it from %s\n", g.v.file.name);
-				if (extract_diz(g.v.file.name) != 0)
-					d_log("zipscript-c: No file_id.diz found (#%d): %s\n", errno, strerror(errno));
-				else {
-					char *fdiz = findfile(dir, "file_id.diz.bad");
-					if (fdiz)
-						unlink(fdiz);
-					if (chmod("file_id.diz", 0666))
-						d_log("zipscript-c: Failed to chmod %s: %s\n", "file_id.diz", strerror(errno));
+				if (!extracted_unzipped && !fileexists("file_id.diz")) {
+					d_log("zipscript-c: file_id.diz does not exist, trying to extract it from %s\n", g.v.file.name);
+					if (extract_diz(g.v.file.name) != 0)
+						d_log("zipscript-c: No file_id.diz found (#%d): %s\n", errno, strerror(errno));
+					else {
+						char *fdiz = findfile(dir, "file_id.diz.bad");
+						if (fdiz)
+							unlink(fdiz);
+						if (chmod("file_id.diz", 0666))
+							d_log("zipscript-c: Failed to chmod %s: %s\n", "file_id.diz", strerror(errno));
+					}
 				}
 			}
 			d_log("zipscript-c: Reading diskcount from diz:\n");
@@ -948,10 +953,13 @@ main(int argc, char **argv)
 			}
 
 			if (fileexists(g.l.sfv)) {
-				if (deny_double_sfv == TRUE && findfileextcount(dir, ".sfv") > 1 && sfv_compare_size(".sfv", g.v.file.size) > 0) {
+				int sfv_cnt = findfileextcount(dir, ".sfv");
+				if (deny_double_sfv == TRUE && sfv_cnt > 1 && sfv_compare_size(".sfv", g.v.file.size) > 0) {
 					write_log = g.v.misc.write_log;
 					g.v.misc.write_log = 1;
+#if (debug_mode == TRUE)
 					d_log("zipscript-c: DEBUG: sfv_compare_size=%lld\n", (long long)sfv_compare_size(".sfv", g.v.file.size));
+#endif
 					d_log("zipscript-c: No double sfv allowed\n");
 					error_msg = convert(&g.v, g.ui, g.gi, deny_double_msg);
 					writelog(&g, error_msg, general_doublesfv_type);
@@ -960,7 +968,7 @@ main(int argc, char **argv)
 					exit_value = 2;
 					g.v.misc.write_log = write_log;
 					break;
-				} else if (deny_resume_sfv == TRUE && findfileextcount(dir, ".sfv") == 1) {
+				} else if (deny_resume_sfv == TRUE && sfv_cnt == 1) {
 					write_log = g.v.misc.write_log;
 					g.v.misc.write_log = 1;
 					d_log("zipscript-c: Resume of sfv not allowed\n");
@@ -972,8 +980,10 @@ main(int argc, char **argv)
 						d_log("zipscript-c: copied backup of sfv to releasedir (%s)\n", g.v.file.name);
 					g.v.misc.write_log = write_log;
 					break;
-				} else if (findfileextcount(dir, ".sfv") > 1 && sfv_compare_size(".sfv", g.v.file.size) > 0) {
+				} else if (sfv_cnt > 1 && sfv_compare_size(".sfv", g.v.file.size) > 0) {
+#if (debug_mode == TRUE)
 					d_log("zipscript-c: DEBUG: sfv_compare_size=%lld\n", (long long)sfv_compare_size(".sfv", g.v.file.size));
+#endif
 					d_log("zipscript-c: Reading remainders of old sfv\n");
 					readsfv(g.l.sfv, &g.v, 1);
 					cnt = g.v.total.files - g.v.total.files_missing;
@@ -997,7 +1007,9 @@ main(int argc, char **argv)
 					g.v.total.files = g.v.total.files_missing = 0;
 				} else {
 					if (!fileexists(g.l.sfv)) {
+#if (debug_mode == TRUE)
 						d_log("zipscript-c: DEBUG: sfv_compare_size=%lld\n", (long long)sfv_compare_size(".sfv", g.v.file.size));
+#endif
 						d_log("zipscript-c: Hmm.. Seems the old .sfv was deleted. Allowing new one.\n");
 						unlink(g.l.race);
 					} else

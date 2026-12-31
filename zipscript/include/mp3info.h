@@ -91,6 +91,7 @@ int		header_layer(mp3header * h);
 int		header_bitrate(mp3header * h);
 int		sameConstant(mp3header * h1, mp3header * h2);
 void		get_mp3_info(char *f, struct audio *);
+void		get_mp3_info_at(char *f, struct audio *, off_t start_offset);
 int		get_id3    (mp3info * mp3, struct audio *);
 char           *unpad(char *string);
 int		header_frequency(mp3header * h);

@@ -826,6 +826,7 @@ int
 copysfv(const char *source, const char *target, struct VARS *raceI)
 {
 	int		outfd, i, retval = 0;
+	FILE		*outfp = NULL;
 	short int	music, rars, video, others, type;
 
 	char		*ptr, fbuf[2048];
@@ -847,27 +848,37 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 
 #if ( sfv_cleanup == TRUE )
 	int		tmpfd;
-	char		crctmp[16];
+	FILE		*tmpfp = NULL;
 
 	if ((tmpfd = open(".tmpsfv", O_CREAT | O_TRUNC | O_RDWR, 0644)) == -1)
 		d_log("copysfv: open(.tmpsfv): %s\n", strerror(errno));
+	else if ((tmpfp = fdopen(tmpfd, "w")) == NULL) {
+		d_log("copysfv: fdopen(.tmpsfv): %s\n", strerror(errno));
+		close(tmpfd);
+		tmpfd = -1;
+	}
 #endif
 
 	if ((insfv = fopen(source, "r")) == NULL) {
 		d_log("copysfv: fopen(%s): %s\n", source, strerror(errno));
 #if ( sfv_cleanup == TRUE )
-		close(tmpfd);
+		if (tmpfp)
+			fclose(tmpfp);
 		unlink(".tmpsfv");
 #endif
 		remove_lock(raceI);
 		exit(EXIT_FAILURE);
 	}
 
-	if ((outfd = open(target, O_CREAT | O_TRUNC | O_RDWR, 0666)) == -1) {
+	if ((outfd = open(target, O_CREAT | O_TRUNC | O_RDWR, 0666)) == -1 ||
+	    (outfp = fdopen(outfd, "wb")) == NULL) {
 		d_log("copysfv: open(%s): %s\n", target, strerror(errno));
+		if (outfd != -1)
+			close(outfd);
 		fclose(insfv);
 #if ( sfv_cleanup == TRUE )
-		close(tmpfd);
+		if (tmpfp)
+			fclose(tmpfp);
 		unlink(".tmpsfv");
 #endif
 		unlink(target);
@@ -885,10 +896,11 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 		if (dir)
 			closedir(dir);
 #if ( sfv_cleanup == TRUE )
-		close(tmpfd);
+		if (tmpfp)
+			fclose(tmpfp);
 		unlink(".tmpsfv");
 #endif
-		close(outfd);
+		fclose(outfp);
 		unlink(target);
 		remove_lock(raceI);
 		exit(EXIT_FAILURE);
@@ -914,14 +926,15 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 		if ((ptr == find_first_of(ptr, ";"))) {
 #if ( sfv_cleanup == TRUE && sfv_cleanup_comments == FALSE )
 			/* comments can be written away immediately to .tmpsfv */
-			if (write(tmpfd, ptr, strlen(ptr)) != (int)strlen(ptr))
-				d_log("copysfv: write of comment failed: %s\n", strerror(errno));
+			if (tmpfp) {
 #if (sfv_cleanup_crlf == TRUE )
-			if (write(tmpfd, "\r", 1) != 1)
-				d_log("copysfv: write of \\r failed: %s\n", strerror(errno));
+				if (fprintf(tmpfp, "%s\r\n", ptr) < 0)
+					d_log("copysfv: write of comment failed: %s\n", strerror(errno));
+#else
+				if (fprintf(tmpfp, "%s\n", ptr) < 0)
+					d_log("copysfv: write of comment failed: %s\n", strerror(errno));
 #endif
-			if (write(tmpfd, "\n", 1) != 1)
-				d_log("copysfv: write of \\n failed: %s\n", strerror(errno));
+			}
 #endif
 			/* clear comment to prevent further processing */
 			*ptr = '\0';
@@ -1034,20 +1047,14 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 
 #if ( sfv_cleanup == TRUE )
 				/* write good stuff to .tmpsfv */
-				if (tmpfd != -1) {
-					sprintf(crctmp, "%.8x", sd.crc32);
-					if (write(tmpfd, sd.fname, strlen(sd.fname)) != (int)strlen(sd.fname))
-						d_log("copysfv: write failed: %s\n", strerror(errno));
-					if (write(tmpfd, " ", 1) != 1)
-						d_log("copysfv: write failed: %s\n", strerror(errno));
-					if (write(tmpfd, crctmp, 8) != 8)
-						d_log("copysfv: write failed: %s\n", strerror(errno));
+				if (tmpfp) {
 #if (sfv_cleanup_crlf == TRUE )
-					if (write(tmpfd, "\r", 1) != 1)
+					if (fprintf(tmpfp, "%s %.8x\r\n", sd.fname, sd.crc32) < 0)
+						d_log("copysfv: write failed: %s\n", strerror(errno));
+#else
+					if (fprintf(tmpfp, "%s %.8x\n", sd.fname, sd.crc32) < 0)
 						d_log("copysfv: write failed: %s\n", strerror(errno));
 #endif
-					if (write(tmpfd, "\n", 1) != 1)
-						d_log("copysfv: write failed: %s\n", strerror(errno));
 				}
 #endif
 
@@ -1074,7 +1081,7 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 				}
 #endif
 
-				if (write(outfd, &sd, sizeof(SFVDATA)) != sizeof(SFVDATA))
+				if (fwrite(&sd, sizeof(SFVDATA), 1, outfp) != 1)
 					d_log("copysfv: write failed: %s\n", strerror(errno));
 			}
 		}
@@ -1096,8 +1103,8 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 END:
 #endif
 #if ( sfv_cleanup == TRUE )
-	if (tmpfd != -1) {
-		close(tmpfd);
+	if (tmpfp) {
+		fclose(tmpfp);
 		unlink(source);
 		rename(".tmpsfv", source);
 	}
@@ -1111,7 +1118,7 @@ END:
 #endif
 	if (dir)
 		closedir(dir);
-	close(outfd);
+	fclose(outfp);
 	fclose(insfv);
 	if (update_lock(raceI, 1, type) <= 0) {
 		d_log("copysfv: Lock is suggested removed. Will comply and exit\n");
@@ -2432,6 +2439,10 @@ check_zipfile(const char *dirname, const char *zipfile, int do_nfo)
 	time_t          t = 0;
 	char           *ext;
 #endif
+#if (zip_clean)
+	char		**banned_names = NULL;
+	size_t		 banned_len = 0, banned_cap = 0, bi;
+#endif
 	DIR            *dir;
 	struct dirent  *dp;
 
@@ -2460,18 +2471,18 @@ check_zipfile(const char *dirname, const char *zipfile, int do_nfo)
 		}
 #if (zip_clean)
 		if (filebanned_match(dp->d_name)) {
+			char *copy;
 			d_log("check_zipfile: banned file detected: %s\n", dp->d_name);
-			if (!fileexists(zip_bin))
-				d_log("check_zipfile: ERROR! Not able to remove banned file from zip - zip_bin (%s) does not exist!\n", zip_bin);
-			else {
-				char zfn[NAME_MAX + 3];
-				char *zip_args[] = { zip_bin, "-qqd", zfn, "--", dp->d_name, NULL };
-
-				/* "./" keeps a name such as -foo.zip from being read as options */
-				snprintf(zfn, sizeof(zfn), "./%s", zipfile);
-				if (execute_argv(zip_args))
-					d_log("check_zipfile: Failed to remove banned (%s) file from zip.\n", dp->d_name);
+			if (banned_len == banned_cap) {
+				size_t ncap = banned_cap ? banned_cap * 2 : 16;
+				char **nb = realloc(banned_names, ncap * sizeof(*nb));
+				if (nb) {
+					banned_names = nb;
+					banned_cap = ncap;
+				}
 			}
+			if (banned_len < banned_cap && (copy = strdup(dp->d_name)))
+				banned_names[banned_len++] = copy;
 			continue;
 		}
 #endif
@@ -2491,6 +2502,38 @@ check_zipfile(const char *dirname, const char *zipfile, int do_nfo)
 		}
 #endif
 	}
+#if (zip_clean)
+	if (banned_len > 0) {
+		if (!fileexists(zip_bin)) {
+			d_log("check_zipfile: ERROR! Not able to remove banned file from zip - zip_bin (%s) does not exist!\n", zip_bin);
+		} else {
+			char zfn[NAME_MAX + 3];
+			char *zip_args[4 + 64 + 1];
+
+			/* "./" keeps a name such as -foo.zip from being read as options */
+			snprintf(zfn, sizeof(zfn), "./%s", zipfile);
+			for (bi = 0; bi < banned_len; ) {
+				size_t chunk = banned_len - bi;
+				size_t j;
+				if (chunk > 64)
+					chunk = 64;
+				zip_args[0] = zip_bin;
+				zip_args[1] = "-qqd";
+				zip_args[2] = zfn;
+				zip_args[3] = "--";
+				for (j = 0; j < chunk; j++)
+					zip_args[4 + j] = banned_names[bi + j];
+				zip_args[4 + chunk] = NULL;
+				if (execute_argv(zip_args))
+					d_log("check_zipfile: Failed to remove banned file(s) from zip.\n");
+				bi += chunk;
+			}
+		}
+		for (bi = 0; bi < banned_len; bi++)
+			free(banned_names[bi]);
+		free(banned_names);
+	}
+#endif
 #if (extract_nfo)
 	if (have_nfo) {
 		if (!do_nfo) {

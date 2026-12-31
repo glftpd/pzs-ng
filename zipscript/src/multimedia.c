@@ -248,26 +248,25 @@ get_audio_info(char *f, struct audio *audio)
 	}
 }
 
-static int
-read_at(int fd, off_t offset, void *buf, size_t len)
+static size_t
+read_window_at(int fd, off_t offset, unsigned char *buf, size_t len)
 {
-	unsigned char *p = (unsigned char *)buf;
 	size_t done = 0;
 
 	if (offset < 0 || lseek(fd, offset, SEEK_SET) < 0)
 		return 0;
 	while (done < len) {
-		ssize_t r = read(fd, p + done, len - done);
+		ssize_t r = read(fd, buf + done, len - done);
 		if (r < 0) {
 			if (errno == EINTR)
 				continue;
-			return 0;
+			break;
 		}
 		if (r == 0)
-			return 0;
+			break;
 		done += (size_t)r;
 	}
-	return 1;
+	return done;
 }
 
 /*
@@ -324,22 +323,60 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 		return;
 	}
 
+	/* Buffered frame-sync search (replaces 1-2 byte read() syscalls) */
 	n = 2;
-	while (read(fd, header + 2 - n, n) == n) {
-		if (*header == 255) {
-			n = 2;
-			if (*(header + 1) >= 224) {
-				n = 0;
-				break;
-			} else {
-				n = 2;
+	{
+		unsigned char sbuf[4096];
+		size_t slen = 0, spos = 0;
+		int have_ff = 0;
+
+		for (;;) {
+			if (spos >= slen) {
+				ssize_t r = read(fd, sbuf, sizeof(sbuf));
+				if (r <= 0) {
+					if (r < 0 && errno == EINTR)
+						continue;
+					break;
+				}
+				slen = (size_t)r;
+				spos = 0;
 			}
-		} else {
-			if (*(header + 1) == 255) {
-				*header = *(header + 1);
-				n = 1;
-			} else {
-				n = 2;
+			if (have_ff) {
+				unsigned char b1 = sbuf[spos++];
+				if (b1 >= 224) {
+					header[0] = 255;
+					header[1] = b1;
+					/* Read remaining 2 header bytes from buffer or fd */
+					{
+						size_t need = 2, got = 0;
+						while (got < need && spos < slen)
+							header[2 + got++] = sbuf[spos++];
+						while (got < need) {
+							ssize_t r = read(fd, header + 2 + got, need - got);
+							if (r < 0 && errno == EINTR)
+								continue;
+							if (r <= 0) {
+								d_log("multimedia.c: get_mpeg_audio_info() - short read on frame header, aborting parse.\n");
+								close(fd);
+								return;
+							}
+							got += (size_t)r;
+						}
+					}
+					n = 0;
+					break;
+				}
+				have_ff = (b1 == 255);
+				continue;
+			}
+			{
+				unsigned char *ff = memchr(sbuf + spos, 255, slen - spos);
+				if (!ff) {
+					spos = slen;
+				} else {
+					spos = (size_t)(ff - sbuf) + 1;
+					have_ff = 1;
+				}
 			}
 		}
 	}
@@ -353,13 +390,10 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 	 * Emphasis
 	 */
 	if (n == 0) {
-		*(header + 1) -= 224;
+		unsigned char vbr_win[184];
+		size_t vbr_len;
 
-		if (read(fd, header + 2, 2) != 2) {
-			d_log("multimedia.c: get_mpeg_audio_info() - short read on frame header, aborting parse.\n");
-			close(fd);
-			return;
-		}
+		*(header + 1) -= 224;
 
 		version = (*(header + 1)) >> 3;
 		layer = (*(header + 1) >> 1) & ((1 << 2) - 1);	/* Nasty code, keeps CC
@@ -414,12 +448,19 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 		audio->layer = layer_s[layer];
 		audio->channelmode = chanmode_s[channelmode];
 
-		/* LAME VBR TAG */
-		if (!read_at(fd, (off_t)audio_header_start + 13, xing_header1, 4))
+		/* LAME VBR TAG: read the entire 184-byte window in a single read() */
+		vbr_len = read_window_at(fd, (off_t)audio_header_start, vbr_win, sizeof(vbr_win));
+		if (vbr_len >= 13 + 4)
+			memcpy(xing_header1, vbr_win + 13, 4);
+		else
 			memset(xing_header1, 0, sizeof(xing_header1));
-		if (!read_at(fd, (off_t)audio_header_start + 21, xing_header2, 4))
+		if (vbr_len >= 21 + 4)
+			memcpy(xing_header2, vbr_win + 21, 4);
+		else
 			memset(xing_header2, 0, sizeof(xing_header2));
-		if (!read_at(fd, (off_t)audio_header_start + 36, xing_header3, 4))
+		if (vbr_len >= 36 + 4)
+			memcpy(xing_header3, vbr_win + 36, 4);
+		else
 			memset(xing_header3, 0, sizeof(xing_header3));
 		memcpy(fraunhofer_header, xing_header3, sizeof(fraunhofer_header));
 
@@ -429,10 +470,13 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 		    memcmp(xing_header3, "Xing", 4) == 0 ||
 		    memcmp(fraunhofer_header, "VBRI", 4) == 0) {
 
-			if (read_at(fd, (off_t)audio_header_start + 165, &vbr_byte, 1))
+			if (vbr_len >= 165 + 1) {
+				vbr_byte = vbr_win[165];
 				audio->vbr_oldnew = (char)((vbr_byte & 4) >> 2); /* vbr method (vbr-old, vbr-new) */
+			}
 
-			if (read_at(fd, (off_t)audio_header_start + 180, &vbr_misc, 1)) {
+			if (vbr_len >= 180 + 1) {
+				vbr_misc = vbr_win[180];
 				audio->vbr_noiseshaping = (vbr_misc & 3); /* vbr noiseshaping */
 				if (((vbr_misc & 28) >> 2) == 0)
 					sprintf(audio->vbr_stereo_mode, "Mono");
@@ -460,13 +504,14 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 					sprintf(audio->vbr_source, ">48.000Hz");
 			}
 
-			if (read_at(fd, (off_t)audio_header_start + 176, &vbr_byte, 1))
-				audio->vbr_minimum_bitrate = vbr_byte;
+			if (vbr_len >= 176 + 1)
+				audio->vbr_minimum_bitrate = vbr_win[176];
 
-			if (read_at(fd, (off_t)audio_header_start + 155, &vbr_byte, 1))
-				audio->vbr_quality = vbr_byte;
+			if (vbr_len >= 155 + 1)
+				audio->vbr_quality = vbr_win[155];
 
-			if (read_at(fd, (off_t)audio_header_start + 156, audio->vbr_version_string, 9)) {
+			if (vbr_len >= 156 + 9) {
+				memcpy(audio->vbr_version_string, vbr_win + 156, 9);
 				audio->vbr_version_string[9] = 0;
 				for (t1 = 8; t1 >= 0; t1--) {
 					if ((unsigned char)audio->vbr_version_string[t1] > 32) {
@@ -480,8 +525,10 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 
 			audio->is_vbr = 1;
 			if (memcmp(audio->vbr_version_string, "LAME", 4) == 0) {
-				if (read_at(fd, (off_t)audio_header_start + 182, vbr_header, 2))
+				if (vbr_len >= 182 + 2) {
+					memcpy(vbr_header, vbr_win + 182, 2);
 					snprintf(audio->vbr_preset, sizeof(audio->vbr_preset), "%s", get_preset((char *)vbr_header));
+				}
 
 				if (audio->vbr_version_string[4] == 32)
 					audio->vbr_version_string[4] = 0;
@@ -503,8 +550,8 @@ get_mpeg_audio_info(char *f, struct audio *audio)
 
 	close(fd);
 
-	/* Get ID3 info and avg bitrate if VBR */
-	get_mp3_info(f, audio);
+	/* Get ID3 info and avg bitrate if VBR, skipping ID3v2 header */
+	get_mp3_info_at(f, audio, (off_t)audio_header_start);
 	/* map genre id to string */
 	if (audio->id3_genre_id > genre_count - 1) {
 		audio->id3_genre_id = genre_count - 1;
