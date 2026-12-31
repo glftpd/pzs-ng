@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <fcntl.h>
+#include <unistd.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -42,7 +43,6 @@ static int valid_rel_path(const char *p)
 int 
 main(int argc, char **argv)
 {
-	int		n=0;
 	GLOBAL		g;
 
 	if (argc == 1) {
@@ -75,13 +75,9 @@ main(int argc, char **argv)
 		printf("%s: invalid path argument: %s\n", argv[0], argv[1]);
 		goto END;
 	}
-	snprintf(g.l.path, PATH_MAX, "%s", argv[1]);
-
-	n = strlen(g.l.path);
-	if (n > 0 && g.l.path[n - 1] == '/') {
-		g.l.path[n - 1] = 0;
-	}
-	if (chdir(g.l.path))
+	if (chdir(argv[1]))
+		goto END;
+	if (!getcwd(g.l.path, PATH_MAX))
 		goto END;
 
 	getrelname(&g);
