@@ -892,7 +892,7 @@ main(int argc, char **argv)
 						char *fdiz = findfile(dir, "file_id.diz.bad");
 						if (fdiz)
 							unlink(fdiz);
-						if (chmod("file_id.diz", 0666))
+						if (chmod("file_id.diz", 0644))
 							d_log("zipscript-c: Failed to chmod %s: %s\n", "file_id.diz", strerror(errno));
 					}
 				}
