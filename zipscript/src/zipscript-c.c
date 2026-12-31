@@ -315,52 +315,59 @@ main(int argc, char **argv)
 	g.v.misc.fastest_user[0] = g.v.misc.release_type = RTYPE_NULL;
 
 	/* gettimeofday(&g.v.transfer_stop, (struct timezone *)0 ); */
+	{
+		char target_dir[PATH_MAX];
 #ifdef USING_GLFTPD
-	if (combine_path == TRUE && strrchr(argv[1], '/')) {
-		strlcpy(g.v.file.name, strrchr(argv[1], '/') + 1, NAME_MAX);
-		if (*argv[1] != '/')
-			strlcpy(g.l.path, argv[2], PATH_MAX);
-		else
-			strlcpy(g.l.path, sitepath_dir, PATH_MAX);
-		/* one '/' between the parts: sitepath_dir ends in '/' and an
-		 * absolute argv[1] starts with one ("/site///dir" fails matchpath) */
-		temp_p = strrchr(g.l.path, '\0');
-		while (temp_p > g.l.path + 1 && temp_p[-1] == '/')
-			*--temp_p = '\0';
-		if (*argv[1] != '/' && (temp_p == g.l.path || temp_p[-1] != '/'))
-			*temp_p++ = '/';
-		strlcpy(temp_p, argv[1], sizeof(g.l.path) - (size_t)(temp_p - g.l.path));
-		temp_p = strrchr(g.l.path, '/');
-		*temp_p = '\0';
-		d_log("zipscript-c: combined path used - g.v.file.name='%s' - g.l.path='%s'\n", g.v.file.name, g.l.path);
-	} else {
-		strlcpy(g.v.file.name, argv[1], NAME_MAX);
-		strlcpy(g.l.path, argv[2], PATH_MAX);
-	}
-#else
-	if (realpath(argv[1], temp_path) != temp_path)
-	{
-		d_log("zipscript-c: Could not realpath(\"%s\", temp_path): %s\n", argv[1], strerror(errno));
-		strlcpy(temp_path, argv[1], PATH_MAX);
-	}
-	{
-		char *slash = strrchr(temp_path, '/');
-
-		if (!slash) {
-			strlcpy(g.l.path, ".", PATH_MAX);
-			strlcpy(g.v.file.name, temp_path, NAME_MAX);
+		if (combine_path == TRUE && strrchr(argv[1], '/')) {
+			strlcpy(g.v.file.name, strrchr(argv[1], '/') + 1, NAME_MAX);
+			if (*argv[1] != '/')
+				strlcpy(target_dir, argv[2], PATH_MAX);
+			else
+				strlcpy(target_dir, sitepath_dir, PATH_MAX);
+			/* one '/' between the parts: sitepath_dir ends in '/' and an
+			 * absolute argv[1] starts with one ("/site///dir" fails matchpath) */
+			temp_p = strrchr(target_dir, '\0');
+			while (temp_p > target_dir + 1 && temp_p[-1] == '/')
+				*--temp_p = '\0';
+			if (*argv[1] != '/' && (temp_p == target_dir || temp_p[-1] != '/'))
+				*temp_p++ = '/';
+			strlcpy(temp_p, argv[1], sizeof(target_dir) - (size_t)(temp_p - target_dir));
+			temp_p = strrchr(target_dir, '/');
+			*temp_p = '\0';
+			d_log("zipscript-c: combined path used - g.v.file.name='%s' - target_dir='%s'\n", g.v.file.name, target_dir);
 		} else {
-			strlcpy(g.l.path, slash == temp_path ? "/" : temp_path, MIN(PATH_MAX, slash == temp_path ? 2 : slash - temp_path + 1));
-			strlcpy(g.v.file.name, slash + 1, NAME_MAX);
+			strlcpy(g.v.file.name, argv[1], NAME_MAX);
+			strlcpy(target_dir, argv[2], PATH_MAX);
 		}
-	}
+#else
+		if (realpath(argv[1], temp_path) != temp_path) {
+			d_log("zipscript-c: Could not realpath(\"%s\", temp_path): %s\n", argv[1], strerror(errno));
+			strlcpy(temp_path, argv[1], PATH_MAX);
+		}
+		{
+			char *slash = strrchr(temp_path, '/');
+
+			if (!slash) {
+				strlcpy(target_dir, ".", PATH_MAX);
+				strlcpy(g.v.file.name, temp_path, NAME_MAX);
+			} else {
+				strlcpy(target_dir, slash == temp_path ? "/" : temp_path, MIN(PATH_MAX, slash == temp_path ? 2 : slash - temp_path + 1));
+				strlcpy(g.v.file.name, slash + 1, NAME_MAX);
+			}
+		}
 #endif
 
-	strlcpy(g.v.misc.current_path, g.l.path, PATH_MAX);
-	d_log("zipscript-c: Changing directory to %s\n", g.l.path);
-	if (chdir(g.l.path) == -1) {
-		d_log("zipscript-c: Failed to chdir(): %s\n", strerror(errno));
+		d_log("zipscript-c: Changing directory to %s\n", target_dir);
+		if (chdir(target_dir) == -1) {
+			d_log("zipscript-c: Failed to chdir(): %s\n", strerror(errno));
+			exit(EXIT_FAILURE);
+		}
 	}
+	if (!getcwd(g.l.path, PATH_MAX)) {
+		d_log("zipscript-c: Failed to getcwd(): %s\n", strerror(errno));
+		exit(EXIT_FAILURE);
+	}
+	strlcpy(g.v.misc.current_path, g.l.path, PATH_MAX);
 
 	if (subcomp(g.l.path, g.l.basepath) && (g.l.basepath[0] == '\0'))
 		strlcpy(g.l.basepath, g.l.path, PATH_MAX);
