@@ -261,6 +261,7 @@ get_stats(struct VARS *raceI, struct USERINFO **userI)
 	char		*arg[46]; /* Enough to hold 15 sections (glftpd has max 10, others?) */
 	int		col = raceI->section * 3 + 2; /* this section's bytes column */
 	struct userdata	*user = 0;
+	size_t		user_cap = 0, f_buf_cap = 0;
 	struct stat	fileinfo;
 
 	DIR		*dir;
@@ -282,7 +283,7 @@ get_stats(struct VARS *raceI, struct USERINFO **userI)
 		if (!strncmp(dp->d_name, "default.", 8) && strlen(dp->d_name) > 8) continue;
 #endif
 
-		sprintf(t_buf, "%s/%s", gl_userfiles, dp->d_name);
+		snprintf(t_buf, sizeof(t_buf), "%s/%s", gl_userfiles, dp->d_name);
 
 		if ((fd = open(t_buf, O_RDONLY)) == -1) {
 			d_log("get_stats: open(%s): %s\n", t_buf, strerror(errno));
@@ -298,30 +299,44 @@ get_stats(struct VARS *raceI, struct USERINFO **userI)
 
 		/* do not read stats if the file is a dir, has 0-size or has uid and gid 99 (for glftpd) */
 #ifdef USING_GLFTPD
-		if (!S_ISDIR(fileinfo.st_mode) && fileinfo.st_size && (fileinfo.st_uid != 99 || fileinfo.st_gid != 99)) {
+		if (!S_ISDIR(fileinfo.st_mode) && fileinfo.st_size > 0 && (fileinfo.st_uid != 99 || fileinfo.st_gid != 99)) {
 #else
-		if (!S_ISDIR(fileinfo.st_mode) && fileinfo.st_size) {
+		if (!S_ISDIR(fileinfo.st_mode) && fileinfo.st_size > 0) {
 #endif
+			ssize_t nread;
 
 			if (update_lock(raceI, 1, 0) <= 0) {
 				d_log("get_stats: Lock is suggested removed. Will comply and exit\n");
 				close(fd);
+				closedir(dir);
+				ng_free(f_buf);
+				ng_free(user);
 				remove_lock(raceI);
 				exit(EXIT_FAILURE);
 			}
 
-			user = ng_realloc(user, sizeof(struct userdata)*(n+1), 0, 1, raceI, 0);
+			if ((size_t)n >= user_cap) {
+				user_cap = user_cap ? user_cap * 2 : 64;
+				user = ng_realloc(user, sizeof(struct userdata) * user_cap, 0, 1, raceI, 0);
+			}
 			bzero(&user[n], (sizeof(struct userdata)));
 
-			eof = f_buf = ng_realloc(f_buf, fileinfo.st_size, 1, 1, raceI, 0);
-			eof += fileinfo.st_size;
+			if ((size_t)fileinfo.st_size > f_buf_cap) {
+				f_buf_cap = (size_t)fileinfo.st_size;
+				f_buf = ng_realloc(f_buf, f_buf_cap, 0, 1, raceI, 0);
+			}
 
-			if (read(fd, f_buf, fileinfo.st_size) == -1) {
+			nread = read(fd, f_buf, (size_t)fileinfo.st_size);
+			if (nread == -1) {
 				d_log("get_stats: failed to read stats: %s\n", strerror(errno));
 				close(fd);
+				closedir(dir);
+				ng_free(f_buf);
+				ng_free(user);
 				remove_lock(raceI);
 				exit(EXIT_FAILURE);
 			}
+			eof = f_buf + nread;
 			close(fd);
 			args = 0;
 			space = 1;

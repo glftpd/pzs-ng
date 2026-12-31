@@ -57,6 +57,7 @@ extern int copysfv(const char *, const char *, struct VARS *);
 extern void create_indexfile(const char *, struct VARS *, char *);
 extern short clear_file(const char *, char *);
 extern void writerace(const char *, struct VARS *, unsigned int, unsigned char);
+extern void writerace_and_read(const char *, struct VARS *, struct USERINFO **, struct GROUPINFO **, unsigned int, unsigned char);
 extern void remove_from_race(const char *, const char *, struct VARS *);
 extern int verify_racedata(const char *, struct VARS *);
 extern int create_lock(struct VARS *, const char *, unsigned int, unsigned int, unsigned int);

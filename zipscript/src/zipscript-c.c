@@ -33,6 +33,48 @@
 
 #include "multimedia.h"
 #include "convert.h"
+
+static unsigned long long
+zs_monotonic_ms(void)
+{
+#ifdef CLOCK_MONOTONIC
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+		return (unsigned long long)ts.tv_sec * 1000ULL + (unsigned long long)(ts.tv_nsec / 1000000L);
+#endif
+	{
+		struct timeval tv;
+
+		gettimeofday(&tv, NULL);
+		return (unsigned long long)tv.tv_sec * 1000ULL + (unsigned long long)(tv.tv_usec / 1000L);
+	}
+}
+
+#if ( get_user_stats == TRUE && defined(USING_GLFTPD) )
+static int
+template_uses_user_stats(const char *tmpl)
+{
+	const char *p;
+
+	if (!tmpl)
+		return 0;
+	for (p = tmpl; *p; p++) {
+		if (*p != '%')
+			continue;
+		p++;
+		if (*p == '%' || !*p)
+			continue;
+		while (*p == '-' || *p == '.' || (*p >= '0' && *p <= '9'))
+			p++;
+		if (*p == 'D' || *p == 'W' || *p == 'M' || *p == 'A')
+			return 1;
+		if (!*p)
+			break;
+	}
+	return 0;
+}
+#endif
 #include "dizreader.h"
 #include "stats.h"
 #include "complete.h"
@@ -367,11 +409,12 @@ main(int argc, char **argv)
 
 #else /* below here: glftpd specific */
 	d_log("zipscript-c: Reading data from environment variables\n");
-	unum = buffer_users(PASSWDFILE, 0);
-	gnum = buffer_groups(GROUPFILE, 0);
+	unum = 0;
+	gnum = 0;
 	env_p = getenv("USER");
 	if (env_p == NULL || !(*env_p)) {
 		d_log("zipscript-c: Got NULL or empty string for $USER, trying to determine via uid.\n");
+		unum = buffer_users(PASSWDFILE, 0);
 		fileinfo.st_uid = geteuid();
 		strlcpy(g.v.user.name, get_u_name(fileinfo.st_uid), sizeof(g.v.user.name));
 	} else {
@@ -380,6 +423,7 @@ main(int argc, char **argv)
 	env_p = getenv("GROUP");
 	if (env_p == NULL || !(*env_p)) {
 		d_log("zipscript-c: Got NULL or empty string for $GROUP, trying to determine via gid.\n");
+		gnum = buffer_groups(GROUPFILE, 0);
 		fileinfo.st_gid = getegid();
 		strlcpy(g.v.user.group, get_g_name(fileinfo.st_gid), sizeof(g.v.user.group));
 	} else {
@@ -481,60 +525,75 @@ main(int argc, char **argv)
 
 	d_log("zipscript-c: Reading directory structure\n");
 	dir = opendir(".");
-	parent = opendir("..");
-	if (!dir || !parent) {
-		d_log("zipscript-c: Failed to open the release dir or its parent: %s\n", strerror(errno));
+	parent = NULL;
+	if (!dir) {
+		d_log("zipscript-c: Failed to open the release dir: %s\n", strerror(errno));
 		exit(EXIT_FAILURE);
 	}
 
 	d_log("zipscript-c: Caching release name\n");
 	getrelname(&g);
 
+	if (g.l.in_cd_dir) {
+		parent = opendir("..");
+		if (!parent) {
+			d_log("zipscript-c: Failed to open the release parent dir: %s\n", strerror(errno));
+			closedir(dir);
+			exit(EXIT_FAILURE);
+		}
+	}
+
 	d_log("zipscript-c: Creating directory to store racedata in\n");
 	maketempdir(g.l.path);
 
 	d_log("zipscript-c: Locking release\n");
-	while(1) {
-		if ((m = create_lock(&g.v, g.l.path, PROGTYPE_ZIPSCRIPT, 3, 0))) {
-			d_log("zipscript-c: Failed to lock release.\n");
+	if ((m = create_lock(&g.v, g.l.path, PROGTYPE_ZIPSCRIPT, 3, 0))) {
+		unsigned long long wait_start = zs_monotonic_ms();
+		unsigned long long wait_limit = (unsigned long long)max_seconds_wait_for_lock * 1000ULL;
+		useconds_t backoff_us = 2000;
+
+		d_log("zipscript-c: Failed to lock release.\n");
+		if (m == 1) {
+			d_log("zipscript-c: version mismatch. Exiting.\n");
+			printf("Error. You need to \"rm -fR ftp-data/pzs-ng/\" before zipscript-c will work.\n");
+			exit(EXIT_FAILURE);
+		}
+		while (zs_monotonic_ms() - wait_start < wait_limit) {
+			if (m == PROGTYPE_RESCAN) {
+				d_log("zipscript-c: Detected rescan running - will try to make it quit.\n");
+				update_lock(&g.v, 0, 0);
+			}
+			d_log("zipscript-c: sleeping %u us before trying to get a lock before scanning %s.\n", (unsigned)backoff_us, argv[1]);
+			usleep(backoff_us);
+			if (backoff_us < 50000) {
+				backoff_us *= 2;
+				if (backoff_us > 50000)
+					backoff_us = 50000;
+			}
+			if (!(m = create_lock(&g.v, g.l.path, PROGTYPE_ZIPSCRIPT, 0, g.v.data_queue)))
+				break;
 			if (m == 1) {
 				d_log("zipscript-c: version mismatch. Exiting.\n");
 				printf("Error. You need to \"rm -fR ftp-data/pzs-ng/\" before zipscript-c will work.\n");
 				exit(EXIT_FAILURE);
 			}
-			for ( n = 0; n < max_seconds_wait_for_lock * 10; n++) {
-				if (m == PROGTYPE_RESCAN) {
-					d_log("zipscript-c: Detected rescan running - will try to make it quit.\n");
-					update_lock(&g.v, 0, 0);
-				}
-				d_log("zipscript-c: sleeping for .1 second before trying to get a lock before scanning %s.\n", argv[1]);
-				usleep(100000);
-				if (!(m = create_lock(&g.v, g.l.path, PROGTYPE_ZIPSCRIPT, 0, g.v.data_queue)))
-					break;
-				if (m == 1) {
-					d_log("zipscript-c: version mismatch. Exiting.\n");
-					printf("Error. You need to \"rm -fR ftp-data/pzs-ng/\" before zipscript-c will work.\n");
-					exit(EXIT_FAILURE);
-				}
-			}
-			if (!g.v.data_in_use) {
-				if (m == PROGTYPE_RESCAN) {
-					d_log("zipscript-c: Failed to get lock. Forcing unlock.\n");
-					if (create_lock(&g.v, g.l.path, PROGTYPE_ZIPSCRIPT, 2, g.v.data_queue))
-						d_log("zipscript-c: Failed to force a lock.\n");
-				} else
-					d_log("zipscript-c: Failed to get a lock.\n");
-				if (!g.v.data_in_use && !ignore_lock_timeout) {
-					d_log("zipscript-c: Exiting with error.\n");
-					exit(EXIT_FAILURE);
-				}
-			}
-
-			rewinddir(dir);
-			rewinddir(parent);
 		}
-		if (update_lock(&g.v, 1, 0) != -1)
-			break;
+		if (!g.v.data_in_use) {
+			if (m == PROGTYPE_RESCAN) {
+				d_log("zipscript-c: Failed to get lock. Forcing unlock.\n");
+				if (create_lock(&g.v, g.l.path, PROGTYPE_ZIPSCRIPT, 2, g.v.data_queue))
+					d_log("zipscript-c: Failed to force a lock.\n");
+			} else
+				d_log("zipscript-c: Failed to get a lock.\n");
+			if (!g.v.data_in_use && !ignore_lock_timeout) {
+				d_log("zipscript-c: Exiting with error.\n");
+				exit(EXIT_FAILURE);
+			}
+		}
+
+		rewinddir(dir);
+		if (parent)
+			rewinddir(parent);
 	}
 
 
@@ -709,13 +768,18 @@ main(int argc, char **argv)
 		}
 	} else {
 		/* Process file */
-		d_log("zipscript-c: Verifying old racedata..\n");
-		d_log("zipscript-c:   If this is the first file in the sfv, this will fail (which is normal).\n");
-		d_log("zipscript-c:   Also please note that multiple slashes in the dir is NORMAL - NOT AN ERROR!\n");
-		if (!verify_racedata(g.l.race, &g.v))
-			d_log("zipscript-c:   Failed to open racedata - assuming this is a new race.\n");
+		unsigned char ftype = get_filetype(&g, fileext);
+		int has_bad = 1;
 
-		switch (get_filetype(&g, fileext)) {
+		if (ftype == 0 || ftype == 1 || ftype == 3) {
+			d_log("zipscript-c: Verifying old racedata..\n");
+			d_log("zipscript-c:   If this is the first file in the sfv, this will fail (which is normal).\n");
+			d_log("zipscript-c:   Also please note that multiple slashes in the dir is NORMAL - NOT AN ERROR!\n");
+			if (!verify_racedata(g.l.race, &g.v))
+				d_log("zipscript-c:   Failed to open racedata - assuming this is a new race.\n");
+		}
+
+		switch (ftype) {
 		case 0:	/* ZIP CHECK */
 			d_log("zipscript-c: File type is: ZIP\n");
 			d_log("zipscript-c: Testing file integrity with %s\n", unzip_bin);
@@ -833,10 +897,8 @@ main(int argc, char **argv)
 			}
 			g.v.total.files_missing = g.v.total.files;
 
-			d_log("zipscript-c: Storing new race data (F_CHECKED)\n");
-			writerace(g.l.race, &g.v, 0, F_CHECKED);
-			d_log("zipscript-c: Reading race data from file to memory\n");
-			readrace(g.l.race, &g.v, g.ui, g.gi);
+			d_log("zipscript-c: Storing and reading race data (F_CHECKED)\n");
+			writerace_and_read(g.l.race, &g.v, g.ui, g.gi, 0, F_CHECKED);
 			if (g.v.total.files_missing < 0) {
 				d_log("zipscript-c: There seems to be more files in zip than we expected\n");
 				g.v.total.files -= g.v.total.files_missing;
@@ -1142,7 +1204,7 @@ main(int argc, char **argv)
 					break;
 				}
 #if (sfv_cleanup_lowercase == TRUE)
-				if (check_dupefile(dir, g.v.file.name)) {
+				if (check_dupefile_ex(dir, g.v.file.name, &has_bad)) {
 					d_log("zipscript-c: dupe detected - same file, different case already exists.\n");
 					strlcpy(g.v.misc.error_msg, DOUBLE_SFV, 80);
 					mark_as_bad(g.v.file.name);
@@ -1156,8 +1218,9 @@ main(int argc, char **argv)
 				}
 #endif
 				printf(zipscript_SFV_ok);
-				d_log("zipscript-c: Storing new race data (F_CHECKED)\n");
-				writerace(g.l.race, &g.v, crc, F_CHECKED);
+				d_log("zipscript-c: Storing and reading race data (F_CHECKED)\n");
+				g.v.misc.write_log = matchpath(sfv_dirs, g.l.path);
+				writerace_and_read(g.l.race, &g.v, g.ui, g.gi, crc, F_CHECKED);
 			} else {
 #if ( force_sfv_first == TRUE )
 #if (use_partial_on_noforce == TRUE)
@@ -1193,14 +1256,16 @@ main(int argc, char **argv)
 				} else {
 					d_log("zipscript-c: path matched with noforce_sfv_first or zip_dirs - allowing file.\n");
 					printf(zipscript_SFV_skip);
-					d_log("zipscript-c: Storing new race data (F_NOTCHECKED)\n");
-					writerace(g.l.race, &g.v, crc, F_NOTCHECKED);
+					d_log("zipscript-c: Storing and reading race data (F_NOTCHECKED)\n");
+					g.v.misc.write_log = matchpath(sfv_dirs, g.l.path);
+					writerace_and_read(g.l.race, &g.v, g.ui, g.gi, crc, F_NOTCHECKED);
 				}
 #else
 				d_log("zipscript-c: Could not check file yet - SFV is not present\n");
 				printf(zipscript_SFV_skip);
-				d_log("zipscript-c: Storing new race data (F_NOTCHECKED)\n");
-				writerace(g.l.race, &g.v, crc, F_NOTCHECKED);
+				d_log("zipscript-c: Storing and reading race data (F_NOTCHECKED)\n");
+				g.v.misc.write_log = matchpath(sfv_dirs, g.l.path);
+				writerace_and_read(g.l.race, &g.v, g.ui, g.gi, crc, F_NOTCHECKED);
 #endif
 #if ( create_missing_sfv_link == TRUE )
 				if ((!matchpath(group_dirs, g.l.path) || create_incomplete_links_in_group_dirs) && g.l.sfv_incomplete && !findfileext(dir, ".zip") && !matchpath(nocheck_dirs, g.l.path) && !matchpath(allowed_types_exemption_dirs, g.l.path)) {
@@ -1211,11 +1276,6 @@ main(int argc, char **argv)
 				}
 #endif
 			}
-
-			g.v.misc.write_log = matchpath(sfv_dirs, g.l.path);
-
-			d_log("zipscript-c: Reading race data from file to memory\n");
-			readrace(g.l.race, &g.v, g.ui, g.gi);
 
 			d_log("zipscript-c: Setting pointers\n");
 			if (g.v.misc.release_type == RTYPE_NULL) {
@@ -1443,7 +1503,7 @@ main(int argc, char **argv)
 
 			if (exit_value == EXIT_SUCCESS && *g.v.file.unlink) {
 				d_log("zipscript-c: Removing missing indicator\n");
-				unlink_missing(g.v.file.unlink);
+				unlink_missing_ex(g.v.file.unlink, has_bad);
 
 				/*
 				sprintf(target, "%s-missing", g.v.file.name);
@@ -1488,9 +1548,20 @@ main(int argc, char **argv)
 			d_log("zipscript-c: Sorting race stats\n");
 			sortstats(&g.v, g.ui, g.gi);
 #if ( get_user_stats == TRUE && defined(USING_GLFTPD) )
-			d_log("zipscript-c: Reading day/week/month/all stats for racers\n");
-			d_log("zipscript-c: stat section: %i\n", g.v.section);
-			get_stats(&g.v, g.ui);
+			{
+				int need_stats = template_uses_user_stats(realtime_user_body) ||
+						 template_uses_user_stats(user_info) ||
+						 template_uses_user_stats(fastestfile) ||
+						 template_uses_user_stats(slowestfile);
+				if (!need_stats && g.v.total.files_missing == 0 && g.v.total.files > 0)
+					need_stats = template_uses_user_stats(user_top) ||
+						     template_uses_user_stats(message_user_body);
+				if (need_stats) {
+					d_log("zipscript-c: Reading day/week/month/all stats for racers\n");
+					d_log("zipscript-c: stat section: %i\n", g.v.section);
+					get_stats(&g.v, g.ui);
+				}
+			}
 #endif
 			d_log("zipscript-c: Printing on-site race info\n");
 			showstats(&g.v, g.ui, g.gi);
@@ -1901,13 +1972,15 @@ main(int argc, char **argv)
 #endif
 	}
 #endif
-	if ((findfileext(dir, ".nfo") || (g.l.in_cd_dir && findfileextparent(parent, ".nfo"))) && g.l.nfo_incomplete) {
+	if (g.l.nfo_incomplete && has_nfo_indicator(&g) &&
+	    (findfileext(dir, ".nfo") || (g.l.in_cd_dir && parent && findfileextparent(parent, ".nfo")))) {
 		d_log("zipscript-c: Removing missing-nfo indicator (if any)\n");
 		remove_nfo_indicator(&g);
 	}
 
 #if (create_missing_sample_link)
-	if ((findfileextsub(".", sample_types, sample_list) || (g.l.in_cd_dir && findfileextsub("..", sample_types, sample_list))) && g.l.sample_incomplete) {
+	if (g.l.sample_incomplete && has_sample_indicator(&g) &&
+	    (findfileextsub(".", sample_types, sample_list) || (g.l.in_cd_dir && findfileextsub("..", sample_types, sample_list)))) {
 		d_log("zipscript-c: Removing missing-sample indicator (if any)\n");
 		remove_sample_indicator(&g);
 	}
@@ -1952,7 +2025,8 @@ main(int argc, char **argv)
 	d_log("zipscript-c: Releasing memory and removing lock\n");
 	if (dir)
 		closedir(dir);
-	closedir(parent);
+	if (parent)
+		closedir(parent);
 	remove_lock(&g.v);
 
 	if (fileexists(".delme"))
@@ -1961,8 +2035,10 @@ main(int argc, char **argv)
 #ifdef USING_GLFTPD
         /* Only under glftpd do we have a uid/gid-lookup, so these
          * are only needed there. */
-	buffer_groups(GROUPFILE, gnum);
-	buffer_users(PASSWDFILE, unum);
+	if (gnum)
+		buffer_groups(GROUPFILE, gnum);
+	if (unum)
+		buffer_users(PASSWDFILE, unum);
 #endif
 
 	updatestats_free(&g);

@@ -276,23 +276,40 @@ findfileextsub(const char *dir, char *filetypes, char *subdirs)
 }
 
 int
-check_dupefile(DIR *dir, char *fname)
+check_dupefile_ex(DIR *dir, const char *fname, int *has_bad)
 {
 	int			 found = 0;
-	static struct dirent	*dp;
+	struct dirent		*dp;
+	size_t			 fnlen = strlen(fname);
 
-        errno = 0;
+	if (has_bad)
+		*has_bad = 0;
+	errno = 0;
 
 	rewinddir(dir);
 	while ((dp = readdir(dir))) {
-		if (strcasecmp(dp->d_name, fname) == 0)
+		size_t dlen = strlen(dp->d_name);
+
+		if (dlen == fnlen && strcasecmp(dp->d_name, fname) == 0) {
 			found++;
+			if (!has_bad && found > 1)
+				break;
+		}
+		if (has_bad && !*has_bad && dlen > 4 && dp->d_name[dlen - 4] == '.' &&
+		    strcasecmp(dp->d_name + dlen - 4, ".bad") == 0)
+			*has_bad = 1;
 	}
 
-        if (errno)
-            d_log("zipscript-c: check_dupefile() - readdir(dir) returned an error: %s\n", strerror(errno));
+	if (errno)
+		d_log("zipscript-c: check_dupefile() - readdir(dir) returned an error: %s\n", strerror(errno));
 
 	return (found - 1);
+}
+
+int
+check_dupefile(DIR *dir, char *fname)
+{
+	return check_dupefile_ex(dir, fname, NULL);
 }
 
 
@@ -473,11 +490,11 @@ space_to_dot(char *s)
  * Last modified by: psxc
  *         Revision: r1221
  */
-void 
-unlink_missing(char *s)
+void
+unlink_missing_ex(char *s, int check_bad)
 {
 	char		missing[NAMEMAX + 8], bad[NAMEMAX + 4];
-	int		need_missing, need_bad;
+	int		need_missing, need_bad = 0;
 
 	snprintf(missing, sizeof(missing), "%s-missing", s);
 	need_missing = (unlink(missing) != 0);
@@ -488,21 +505,23 @@ unlink_missing(char *s)
 	}
 #endif
 
-	snprintf(bad, sizeof(bad), "%s.bad", s);
-	need_bad = (unlink(bad) != 0);
-#if (sfv_cleanup_lowercase)
-	if (need_bad) {
-		strtolower(bad);
+	if (check_bad) {
+		snprintf(bad, sizeof(bad), "%s.bad", s);
 		need_bad = (unlink(bad) != 0);
-	}
+#if (sfv_cleanup_lowercase)
+		if (need_bad) {
+			strtolower(bad);
+			need_bad = (unlink(bad) != 0);
+		}
 #endif
+	}
 
 #if (sfv_lenient || sfv_cleanup_lowercase)
 	if (need_missing || need_bad) {
 		DIR		*dir = opendir(".");
 		struct dirent	*dp;
 		size_t		mlen = strlen(missing);
-		size_t		blen = strlen(bad);
+		size_t		blen = need_bad ? strlen(bad) : 0;
 
 		while (dir && (need_missing || need_bad) && (dp = readdir(dir))) {
 			size_t dlen = strlen(dp->d_name);
@@ -522,6 +541,12 @@ unlink_missing(char *s)
 	(void)need_missing;
 	(void)need_bad;
 #endif
+}
+
+void
+unlink_missing(char *s)
+{
+	unlink_missing_ex(s, 1);
 }
 
 /*
@@ -590,6 +615,10 @@ buffer_progress_bar(struct VARS *raceI)
 void 
 move_progress_bar(unsigned char delete, struct VARS *raceI, struct USERINFO **userI, struct GROUPINFO **groupI)
 {
+#if ( status_bar_type == BAR_OFF )
+	if (!delete)
+		return;
+#endif
 	char           *bar;
 	char	       *delbar = 0, regbuf[100];
 	int		m = 0, regret;
@@ -598,6 +627,9 @@ move_progress_bar(unsigned char delete, struct VARS *raceI, struct USERINFO **us
 
 	DIR		*dir;
 	struct dirent *dp;
+
+	if (!delete && !raceI->total.files)
+		return;
 
 	if (raceI->misc.release_type == RTYPE_AUDIO) {
 		d_log("move_progress_bar: del_progressmeter_audio: %s\n", del_progressmeter_audio);
@@ -613,7 +645,13 @@ move_progress_bar(unsigned char delete, struct VARS *raceI, struct USERINFO **us
 
 			if (delete) {
 				while ((dp = readdir(dir))) {
-					if ((int)strlen(dp->d_name) && regexec(&preg, dp->d_name, 1, pmatch, 0) == 0) {
+					if (dp->d_name[0] == '.' && (dp->d_name[1] == '\0' || (dp->d_name[1] == '.' && dp->d_name[2] == '\0')))
+						continue;
+#if ( status_bar_type == BAR_DIR ) && defined(_DIRENT_HAVE_D_TYPE)
+					if (dp->d_type != DT_DIR && dp->d_type != DT_UNKNOWN)
+						continue;
+#endif
+					if (dp->d_name[0] && regexec(&preg, dp->d_name, 1, pmatch, 0) == 0) {
 						d_log("move_progress_bar: Found progress bar, removing\n");
 						remove(dp->d_name);
 						*dp->d_name = 0;
@@ -623,18 +661,18 @@ move_progress_bar(unsigned char delete, struct VARS *raceI, struct USERINFO **us
 				if (!m)
 					d_log("move_progress_bar: Progress bar could not be deleted, not found!\n");
 			} else {
-				if (!raceI->total.files) {
-					closedir(dir);
-					regfree(&preg);
-					return;
-				}
-
 				if (raceI->misc.release_type == RTYPE_AUDIO)
 					bar = convert(raceI, userI, groupI, progressmeter_audio);
 				else
 					bar = convert(raceI, userI, groupI, progressmeter);
 				while ((dp = readdir(dir))) {
-					if ((int)strlen(dp->d_name) && regexec(&preg, dp->d_name, 1, pmatch, 0) == 0) {
+					if (dp->d_name[0] == '.' && (dp->d_name[1] == '\0' || (dp->d_name[1] == '.' && dp->d_name[2] == '\0')))
+						continue;
+#if ( status_bar_type == BAR_DIR ) && defined(_DIRENT_HAVE_D_TYPE)
+					if (dp->d_type != DT_DIR && dp->d_type != DT_UNKNOWN)
+						continue;
+#endif
+					if (dp->d_name[0] && regexec(&preg, dp->d_name, 1, pmatch, 0) == 0) {
 						if (!m) {
 							d_log("move_progress_bar: Found progress bar, renaming.\n");
 							rename(dp->d_name, bar);
@@ -1738,6 +1776,62 @@ buffer_paths(GLOBAL *g, char path[2][PATH_MAX], int *k, int len)
 			n++;
 		}
 	}
+}
+
+int
+has_nfo_indicator(GLOBAL *g)
+{
+	int		k = 2;
+	char		path[2][PATH_MAX];
+	char		*ind;
+
+	if (!g->l.nfo_incomplete)
+		return 0;
+	buffer_paths(g, path, &k, ((int)strlen(g->l.path) - 1));
+
+	if (matchpath(incomplete_generic1_path, g->l.path))
+		ind = incomplete(incomplete_generic1_nfo_indicator, path, &g->v, INCOMPLETE_NFO);
+	else if (matchpath(incomplete_generic2_path, g->l.path))
+		ind = incomplete(incomplete_generic2_nfo_indicator, path, &g->v, INCOMPLETE_NFO);
+	else
+		ind = incomplete(incomplete_nfo_indicator, path, &g->v, INCOMPLETE_NFO);
+	if (ind && fileexists(ind))
+		return 1;
+	if (matchpath(incomplete_generic1_path, g->l.path))
+		ind = incomplete(incomplete_generic1_base_nfo_indicator, path, &g->v, INCOMPLETE_NFO);
+	else if (matchpath(incomplete_generic2_path, g->l.path))
+		ind = incomplete(incomplete_generic2_base_nfo_indicator, path, &g->v, INCOMPLETE_NFO);
+	else
+		ind = incomplete(incomplete_base_nfo_indicator, path, &g->v, INCOMPLETE_NFO);
+	return (ind && fileexists(ind)) ? 1 : 0;
+}
+
+int
+has_sample_indicator(GLOBAL *g)
+{
+	int		k = 2;
+	char		path[2][PATH_MAX];
+	char		*ind;
+
+	if (!g->l.sample_incomplete)
+		return 0;
+	buffer_paths(g, path, &k, ((int)strlen(g->l.path) - 1));
+
+	if (matchpath(incomplete_generic1_path, g->l.path))
+		ind = incomplete(incomplete_generic1_sample_indicator, path, &g->v, INCOMPLETE_SAMPLE);
+	else if (matchpath(incomplete_generic2_path, g->l.path))
+		ind = incomplete(incomplete_generic2_sample_indicator, path, &g->v, INCOMPLETE_SAMPLE);
+	else
+		ind = incomplete(incomplete_sample_indicator, path, &g->v, INCOMPLETE_SAMPLE);
+	if (ind && fileexists(ind))
+		return 1;
+	if (matchpath(incomplete_generic1_path, g->l.path))
+		ind = incomplete(incomplete_generic1_base_sample_indicator, path, &g->v, INCOMPLETE_SAMPLE);
+	else if (matchpath(incomplete_generic2_path, g->l.path))
+		ind = incomplete(incomplete_generic2_base_sample_indicator, path, &g->v, INCOMPLETE_SAMPLE);
+	else
+		ind = incomplete(incomplete_base_sample_indicator, path, &g->v, INCOMPLETE_SAMPLE);
+	return (ind && fileexists(ind)) ? 1 : 0;
 }
 
 void 
