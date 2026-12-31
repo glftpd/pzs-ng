@@ -604,9 +604,13 @@ main(int argc, char *argv[])
 			case RTYPE_AUDIO:
 				complete_bar = audio_completebar;
 #if ( create_m3u == TRUE )
-				n = sprintf(exec, "%s", findfileext(dir, ".sfv"));
-				strcpy(exec + n - 3, "m3u");
-				create_indexfile(g.l.race, &g.v, exec);
+				{
+					char *sfvname = findfileext(dir, ".sfv");
+					if (sfvname && (n = (int)strlen(sfvname)) >= 4) {
+						snprintf(exec, sizeof(exec), "%.*sm3u", n - 3, sfvname);
+						create_indexfile(g.l.race, &g.v, exec);
+					}
+				}
 #endif
 				break;
 			case RTYPE_VIDEO:

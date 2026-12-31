@@ -654,7 +654,7 @@ main(int argc, char **argv)
 #if (check_for_banned_files == TRUE )
 	} else if (filebanned_match(g.v.file.name)) {
 		d_log("zipscript-c: Banned file detected (%s)\n", g.v.file.name);
-		sprintf(g.v.misc.error_msg, BANNED_FILE);
+		strlcpy(g.v.misc.error_msg, BANNED_FILE, sizeof(g.v.misc.error_msg));
 		write_log = g.v.misc.write_log;
 		g.v.misc.write_log = 1;
 		mark_as_bad(g.v.file.name);
@@ -667,7 +667,7 @@ main(int argc, char **argv)
 	/* Empty file received */
 	} else if (g.v.file.size == 0) {
 		d_log("zipscript-c: File seems to be 0\n");
-		sprintf(g.v.misc.error_msg, EMPTY_FILE);
+		strlcpy(g.v.misc.error_msg, EMPTY_FILE, sizeof(g.v.misc.error_msg));
 		write_log = g.v.misc.write_log;
 		g.v.misc.write_log = 1;
 		mark_as_bad(g.v.file.name);
@@ -721,7 +721,7 @@ main(int argc, char **argv)
 			d_log("zipscript-c: Testing file integrity with %s\n", unzip_bin);
 			if (!fileexists(unzip_bin)) {
 				d_log("zipscript-c: ERROR! Not able to check zip-files - %s does not exist!\n", unzip_bin);
-				sprintf(g.v.misc.error_msg, BAD_ZIP);
+				strlcpy(g.v.misc.error_msg, BAD_ZIP, sizeof(g.v.misc.error_msg));
 				mark_as_bad(g.v.file.name);
 				write_log = g.v.misc.write_log;
 				g.v.misc.write_log = 1;
@@ -761,7 +761,7 @@ main(int argc, char **argv)
 						d_log("zipscript-c: Integrity check failed (unzip killed by signal %d)\n", WTERMSIG(zip_status));
 					else
 						d_log("zipscript-c: Integrity check failed (status %d)\n", zip_status);
-					sprintf(g.v.misc.error_msg, BAD_ZIP);
+					strlcpy(g.v.misc.error_msg, BAD_ZIP, sizeof(g.v.misc.error_msg));
 					mark_as_bad(g.v.file.name);
 					write_log = g.v.misc.write_log;
 					g.v.misc.write_log = 1;
@@ -775,7 +775,7 @@ main(int argc, char **argv)
 #if (test_for_password || extract_nfo || zip_clean)
 				if ((!findfileextcount(dir, ".nfo") || findfileextcount(dir, ".zip")) && check_zipfile(".unzipped", g.v.file.name, findfileextcount(dir, ".nfo"))) {
 					d_log("zipscript-c: File %s is password protected.\n", g.v.file.name);
-					sprintf(g.v.misc.error_msg, BAD_ZIP);
+					strlcpy(g.v.misc.error_msg, BAD_ZIP, sizeof(g.v.misc.error_msg));
 					mark_as_bad(g.v.file.name);
 					write_log = g.v.misc.write_log;
 					g.v.misc.write_log = 1;
@@ -798,7 +798,7 @@ main(int argc, char **argv)
 				d_log("zipscript-c: WARNING! Directory did not match with zip_dirs/group_dirs\n");
 				if (strict_path_match == TRUE) {
 					d_log("zipscript-c: Strict mode on - exiting\n");
-					sprintf(g.v.misc.error_msg, UNKNOWN_FILE, fileext);
+					snprintf(g.v.misc.error_msg, sizeof(g.v.misc.error_msg), UNKNOWN_FILE, fileext);
 					mark_as_bad(g.v.file.name);
 					write_log = g.v.misc.write_log;
 					g.v.misc.write_log = 1;
@@ -866,7 +866,7 @@ main(int argc, char **argv)
 				d_log("zipscript-c: WARNING! Directory did not match with sfv_dirs/group_dirs\n");
 				if (strict_path_match == TRUE) {
 					d_log("zipscript-c: Strict mode on - exiting\n");
-					sprintf(g.v.misc.error_msg, UNKNOWN_FILE, fileext);
+					snprintf(g.v.misc.error_msg, sizeof(g.v.misc.error_msg), UNKNOWN_FILE, fileext);
 					mark_as_bad(g.v.file.name);
 					write_log = g.v.misc.write_log;
 					g.v.misc.write_log = 1;
@@ -886,7 +886,7 @@ main(int argc, char **argv)
 					d_log("zipscript-c: No double sfv allowed\n");
 					error_msg = convert(&g.v, g.ui, g.gi, deny_double_msg);
 					writelog(&g, error_msg, general_doublesfv_type);
-					sprintf(g.v.misc.error_msg, DOUBLE_SFV);
+					strlcpy(g.v.misc.error_msg, DOUBLE_SFV, sizeof(g.v.misc.error_msg));
 					mark_as_bad(g.v.file.name);
 					exit_value = 2;
 					g.v.misc.write_log = write_log;
@@ -919,7 +919,7 @@ main(int argc, char **argv)
 						strlcpy(g.v.misc.error_msg, "SFV does not match with files!", 80);
 						error_msg = convert(&g.v, g.ui, g.gi, deny_double_msg);
 						writelog(&g, error_msg, general_doublesfv_type);
-						sprintf(g.v.misc.error_msg, DOUBLE_SFV);
+						strlcpy(g.v.misc.error_msg, DOUBLE_SFV, sizeof(g.v.misc.error_msg));
 						mark_as_bad(g.v.file.name);
 						exit_value = 2;
 						g.v.misc.write_log = write_log;
@@ -959,7 +959,7 @@ main(int argc, char **argv)
 				g.v.misc.write_log = 1;
 				error_msg = convert(&g.v, g.ui, g.gi, bad_file_msg);
 				writelog(&g, error_msg, bad_file_sfv_type);
-				sprintf(g.v.misc.error_msg, EMPTY_SFV);
+				strlcpy(g.v.misc.error_msg, EMPTY_SFV, sizeof(g.v.misc.error_msg));
 				g.v.misc.write_log = write_log;
 				break;
 			}
@@ -1273,7 +1273,7 @@ main(int argc, char **argv)
 #if ( audio_banned_genre_check )
 						if (strcomp(banned_genres, g.v.audio.id3_genre)) {
 							d_log("zipscript-c: File is from banned genre\n");
-							sprintf(g.v.misc.error_msg, BANNED_GENRE, g.v.audio.id3_genre);
+							snprintf(g.v.misc.error_msg, sizeof(g.v.misc.error_msg), BANNED_GENRE, g.v.audio.id3_genre);
 							if (audio_genre_warn == TRUE) {
 								if (g.ui[g.v.user.pos]->files == 1) {
 									d_log("zipscript-c: warn on - logging to logfile\n");
@@ -1302,7 +1302,7 @@ main(int argc, char **argv)
 #elif ( audio_allowed_genre_check == TRUE )
 						if (!strcomp(allowed_genres, g.v.audio.id3_genre)) {
 							d_log("zipscript-c: File is not in allowed genre\n");
-							sprintf(g.v.misc.error_msg, BANNED_GENRE, g.v.audio.id3_genre);
+							snprintf(g.v.misc.error_msg, sizeof(g.v.misc.error_msg), BANNED_GENRE, g.v.audio.id3_genre);
 							if (audio_genre_warn == TRUE) {
 								if (g.ui[g.v.user.pos]->files == 1) {
 									d_log("zipscript-c: warn on - logging to logfile\n");
@@ -1332,7 +1332,7 @@ main(int argc, char **argv)
 #if ( audio_year_check == TRUE )
 						if (!strcomp(allowed_years, g.v.audio.id3_year)) {
 							d_log("zipscript-c: File is from banned year\n");
-							sprintf(g.v.misc.error_msg, BANNED_YEAR, g.v.audio.id3_year);
+							snprintf(g.v.misc.error_msg, sizeof(g.v.misc.error_msg), BANNED_YEAR, g.v.audio.id3_year);
 							if (audio_year_warn == TRUE) {
 								if (g.ui[g.v.user.pos]->files == 1) {
 									d_log("zipscript-c: warn on - logging to logfile\n");
@@ -1362,8 +1362,8 @@ main(int argc, char **argv)
 #if ( audio_cbr_check == TRUE )
 						if (g.v.audio.is_vbr == 0) {
 							if (!strcomp(allowed_constant_bitrates, g.v.audio.bitrate)) {
-								d_log("zipscript-c: File is encoded using banned bitrate (%d)\n", g.v.audio.bitrate);
-								sprintf(g.v.misc.error_msg, BANNED_BITRATE, g.v.audio.bitrate);
+								d_log("zipscript-c: File is encoded using banned bitrate (%s)\n", g.v.audio.bitrate);
+								snprintf(g.v.misc.error_msg, sizeof(g.v.misc.error_msg), BANNED_BITRATE, g.v.audio.bitrate);
 								if (audio_cbr_warn == TRUE) {
 									if (g.ui[g.v.user.pos]->files == 1) {
 										d_log("zipscript-c: warn on - logging to logfile\n");
@@ -1466,7 +1466,7 @@ main(int argc, char **argv)
 		case 255:	/* UNKNOWN - WE DELETE THESE, SINCE IT WAS
 				 * ALSO IGNORED */
 			d_log("zipscript-c: File type: UNKNOWN [ignored in sfv]\n");
-			sprintf(g.v.misc.error_msg, UNKNOWN_FILE, fileext);
+			snprintf(g.v.misc.error_msg, sizeof(g.v.misc.error_msg), UNKNOWN_FILE, fileext);
 			mark_as_bad(g.v.file.name);
 			write_log = g.v.misc.write_log;
 			g.v.misc.write_log = 1;
@@ -1726,13 +1726,16 @@ main(int argc, char **argv)
 				}
 
 #if ( create_m3u == TRUE )
-				if (findfileext(dir, ".sfv")) {
-					d_log("zipscript-c: Creating m3u\n");
-					cnt = sprintf(target, "%s", findfileext(dir, ".sfv"));
-					strlcpy(target + cnt - 3, "m3u", 4);
-					create_indexfile(g.l.race, &g.v, target);
-				} else
-					d_log("zipscript-c: Cannot create m3u, sfv is missing\n");
+				{
+					char *sfvname = findfileext(dir, ".sfv");
+					if (sfvname && (cnt = (int)strlen(sfvname)) >= 4) {
+						char m3uname[NAME_MAX + 1];
+						d_log("zipscript-c: Creating m3u\n");
+						snprintf(m3uname, sizeof(m3uname), "%.*sm3u", cnt - 3, sfvname);
+						create_indexfile(g.l.race, &g.v, m3uname);
+					} else
+						d_log("zipscript-c: Cannot create m3u, sfv is missing\n");
+				}
 #endif
 				break;
 			case RTYPE_VIDEO:
