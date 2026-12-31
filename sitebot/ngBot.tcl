@@ -119,10 +119,8 @@ namespace eval ::ngBot {
 
 		## Check binary and file locations
 		foreach {filename filepath} [array get binary] {
-			if {![istrue $bnc(ENABLED)]} {
-				if {[string equal "CURL" $filename]} {continue}
-				if {[string equal "PING" $filename] && ![istrue $bnc(PING)]} {continue}
-			}
+			if {[string equal "CURL" $filename] && ![istrue $bnc(ENABLED)]} {continue}
+			if {[string equal "PING" $filename] && (![istrue $bnc(ENABLED)] || ![istrue $bnc(PING)])} {continue}
 			if {![istrue $enable_irc_invite] && [string equal "PASSCHK" $filename]} {continue}
 
 			if {![file executable $filepath]} {
@@ -490,27 +488,28 @@ namespace eval ::ngBot {
 			return
 		}
 
-		## If the event is disabled, skip the announce.
-		if {([info exists disable($event)] && $disable($event) == 1)} {
-			${ns}::debug "Announce skipped, \"$event\" is disabled."
-			return
-		}
+		set disabled [expr {[info exists disable($event)] && $disable($event) == 1}]
 
-		## If a pre-event script returns false, skip the announce.
+		## Run pre-event hooks even when the default announce is disabled
+		## (e.g. DeluserBan on DELUSER/PURGED, Blow on SETTOPIC).
 		if {[${ns}::eventhandler precommand $event [list $section $line]]} {
-			if {![info exists variables($event)]} {
-				putlog "\[ngBot\] Error :: \"variables($event)\" not defined in the config, type becomes \"$defaultsection\"."
-				set event $defaultsection
-			}
+			if {!$disabled} {
+				if {![info exists variables($event)]} {
+					putlog "\[ngBot\] Error :: \"variables($event)\" not defined in the config, type becomes \"$defaultsection\"."
+					set event $defaultsection
+				}
 
-			if {![${ns}::eventcheck $section $event]} {
-				${ns}::sndall $event $section [${ns}::ng_format $event $section $line]
+				if {![${ns}::eventcheck $section $event]} {
+					${ns}::sndall $event $section [${ns}::ng_format $event $section $line]
+				}
+			} else {
+				${ns}::debug "Announce skipped, \"$event\" is disabled."
 			}
 		} else {
 			${ns}::debug "Default announce skipped, \"$event\" pre-command script returned false."
 		}
 
-		if {![${ns}::eventcheck $section $event]} {
+		if {!$disabled && ![${ns}::eventcheck $section $event]} {
 			${ns}::eventhandler postcommand $event [list $section $line]
 		}
 	}
@@ -541,8 +540,8 @@ namespace eval ::ngBot {
 		} elseif {[regexp {^(\S+): user expired.$} $line result user]} {
 			set event "EXPIRED"
 			set data [list $user]
-		} elseif {![regexp {^(\S+): (.+)$} $line result event data] || [string equal "INVITE" $event]} {
-			## INVITE only comes from glftpd.log; here it is a crafted user name.
+		} elseif {![regexp {^(\S+): (.+)$} $line result event data] || [lsearch -exact {LOGIN LOGOUT TAGLINE TIMEOUT} $event] == -1} {
+			## Only genuine login.log events are accepted here; anything else could be a crafted user name.
 			return 0
 		}
 		return 1
@@ -704,7 +703,7 @@ namespace eval ::ngBot {
 		variable speedmeasure
 		variable speedthreshold
 
-		if {![string is double $value]} {
+		if {![string is double -strict $value]} {
 			return $value
 		}
 
@@ -865,7 +864,7 @@ namespace eval ::ngBot {
 		variable disable
 		variable mainchan
 
-		if {$disable(TRIGINALLCHAN) == 1 && [lsearch [string tolower $mainchan] [string tolower $chan]] == -1} {
+		if {$disable(TRIGINALLCHAN) == 1 && [lsearch -exact [string tolower $mainchan] [string tolower $chan]] == -1} {
 			if {[info exists ::mclastbind]} {set ::lastbind $::mclastbind}
 			putlog "\[ngBot\] Warning :: \002$nick\002 tried to use \002$::lastbind\002 from an invalid channel ($chan)."
 			return -code return
@@ -877,12 +876,13 @@ namespace eval ::ngBot {
 		variable cmdpre
 		variable announcetochan
 
-		if {[istrue $bindnopre]} {
-			set trimupperbind [string toupper [string range $bind 1 end]]
-			if {[info exists announcetochan($trimupperbind)]} { return $announcetochan($trimupperbind) }
+		foreach pre $cmdpre {
+			set plen [string length $pre]
+			if {$plen > 0 && [string equal -nocase -length $plen $pre $bind]} {
+				set trimupperbind [string toupper [string range $bind $plen end]]
+				if {[info exists announcetochan($trimupperbind)]} { return $announcetochan($trimupperbind) }
+			}
 		}
-		set trimupperbind [string toupper [string range $bind [string length $cmdpre] end]]
-		if {[info exists announcetochan($trimupperbind)]} { return $announcetochan($trimupperbind) }
 
 		return $default
 	}
@@ -908,6 +908,8 @@ namespace eval ::ngBot {
 			} elseif {[string equal -nocase "-m" $arg] || [string equal -nocase "-max" $arg]} {
 				set arg [lindex $argv [incr i]]
 				if {![string is digit -strict $arg]} {return 0}
+				## Parse as decimal so leading zeros (e.g. "099999") cannot fall back to string comparison in Tcl 8.
+				scan $arg %d arg
 				set results [expr {$arg < $maximum_results ? $arg : $maximum_results}]
 			} elseif {![string equal -length 1 "-" $arg] || $i == ($argc - 1)} {
 				## The lrange result must be joined to reverse the effect of the "split".
@@ -1491,13 +1493,20 @@ namespace eval ::ngBot {
 			regsub -all {%u\{([^\{\}]+)\}} $targetString {\\037\1\\037} targetString
 			regsub -all {(%c\d\{[^\{\}]+\})(\d)} $targetString {\1\\002\\002\2} targetString
 
-			set colorString [format "COLOR_%s_1" $section]
-			if {[lsearch -exact [array names theme] $colorString] != -1} {
-				regsub -all {%c(\d)\{([^\{\}]+)\}} $targetString {\\003$theme([format "COLOR_%s_" $section]\1)\2\\003} targetString
-				regsub {\003(\d)(?!\d)} $targetString {\\0030\1} targetString
-			} else {
-				regsub -all {%c(\d)\{([^\{\}]+)\}} $targetString {\\003$theme(COLOR\1)\2\\003} targetString
-				regsub {\003(\d)(?!\d)} $targetString {\\0030\1} targetString
+			set colorPrefix "COLOR"
+			if {[info exists theme([format "COLOR_%s_1" $section])]} {
+				set colorPrefix [format "COLOR_%s_" $section]
+			}
+			while {[regexp {%c(\d)\{([^\{\}]+)\}} $targetString match cidx ctext]} {
+				set ckey "${colorPrefix}${cidx}"
+				if {[info exists theme($ckey)]} {
+					set cval $theme($ckey)
+					regsub {^(\d)(?!\d)} $cval {0\1} cval
+					set repl "\\003${cval}${ctext}\\003"
+				} else {
+					set repl $ctext
+				}
+				set targetString [string map [list $match $repl] $targetString]
 			}
 		}
 		return [subst $targetString]

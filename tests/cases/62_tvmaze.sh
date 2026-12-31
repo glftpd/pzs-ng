@@ -36,6 +36,33 @@ foreach scheme {http https} {
 check "the next episode is formatted" [expr {$info_(show_next_episode) eq "S02E03"}]
 set ::http::reply [format $show https ""]
 check "a next episode without a number doesn't fail the lookup" [expr {[lookup] == 0}] $err
+
+# 404 episode response falls back to show info cleanly instead of throwing on missing episode_url
+set ::http::replies [list [format $show https {"number":3,}] {{"name":"Not Found","message":"","code":0,"status":404}}]
+proc ::http::geturl {url args} {
+	variable open; variable reply; variable replies
+	incr open
+	set reply [lindex $replies 0]
+	set replies [lrange $replies 1 end]
+	return tok
+}
+array unset ::info_
+set rc404 [lookup]
+check "a 404 episode falls back to show info without crashing" \
+	[expr {$rc404 == 0 && $info_(show_name) eq "Show" && ![info exists info_(episode_url)]}] $err
+
+# ptrigger replies to IRC nick (not Eggdrop handle '*') and pub passes nick to checkchan
+set ::sent_tv {}; set ::checked_nick ""
+proc ::ngBot::sndone {target msg} { lappend ::sent_tv [list $target $msg] }
+proc ::ngBot::checkchan {nick chan} { set ::checked_nick $nick }
+::ngBot::plugin::TVMaze::Trigger Alice u@h * ""
+check "ptrigger replies to IRC nick instead of Eggdrop handle" \
+	[expr {[lindex $::sent_tv 0 0] eq "Alice"}] "sent=$::sent_tv"
+set ::sent_tv {}
+::ngBot::plugin::TVMaze::Trigger Alice u@h * #main ""
+check "pub trigger passes IRC nick to checkchan and replies to chan" \
+	[expr {$::checked_nick eq "Alice" && [lindex $::sent_tv 0 0] eq "#main"}] "nick=$::checked_nick sent=$::sent_tv"
+
 set ::http::status timeout
 check "a timeout is reported" [expr {[lookup] == 1 && $err eq "Connection timeout"}] $err
 check "every http reply is freed" [expr {$::http::open == 0}] "$::http::open left"

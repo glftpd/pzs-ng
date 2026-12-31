@@ -891,41 +891,55 @@ namespace eval ::ngBot::module::glftpd {
 		variable ${np}::invite_channels
 		variable ${np}::invite_channels_rights
 
+		## Reject malformed nicks before running hooks (CHGHOST/NickDb/AutoIRCFlag).
+		if {![regexp {^[^\s,:]+$} $nick]} {
+			putlog "\[ngBot\] Error :: Unable to invite \"$nick\", invalid nick."
+			return 0
+		}
+
 		## SITE DELUSER only adds flag 6, so rights such as "1" or "=STAFF" still match.
 		if {[${ns}::flagcheck $flags "6"]} {
 			putlog "\[ngBot\] Error :: Not inviting \"$nick\", \"$user\" is deleted."
-			return
+			return 0
 		}
 
-		if {![${np}::eventhandler precommand INVITEUSER [list $nick $user $group $flags]]} {return}
+		if {![${np}::eventhandler precommand INVITEUSER [list $nick $user $group $flags]]} {return 0}
 
 		## Invite the user to the defined channels.
+		set invited 0
 		foreach chan $invite_channels {
 			if {[${ns}::rightscheck $invite_channels_rights $user $group $flags]} {
-				${ns}::invitechan $nick $chan
+				if {[${ns}::invitechan $nick $chan]} { incr invited }
 			}
 		}
 		foreach {chan rights} [array get privchannel] {
 			if {[${ns}::rightscheck $rights $user $group $flags]} {
-				${ns}::invitechan $nick $chan
+				if {[${ns}::invitechan $nick $chan]} { incr invited }
 			}
 		}
 
-		${np}::eventhandler postcommand INVITEUSER [list $nick $user $group $flags]
+		if {$invited > 0} {
+			${np}::eventhandler postcommand INVITEUSER [list $nick $user $group $flags]
+			return 1
+		}
 
-		return
+		return 0
 	}
 
 	proc invitechan {nick chan} {
 		if {![regexp {^[^\s,:]+$} $nick]} {
 			## "INVITE <nick> #other #chan" would invite to #other.
 			putlog "\[ngBot\] Error :: Unable to invite \"$nick\" to \"$chan\", invalid nick."
+			return 0
 		} elseif {![validchan $chan] || ![botonchan $chan]} {
 			putlog "\[ngBot\] Error :: Unable to invite \"$nick\" to \"$chan\", I'm not in the channel."
-			} elseif {![botisop $chan] && ![botishalfop $chan]} {
+			return 0
+		} elseif {![botisop $chan] && ![botishalfop $chan]} {
 			putlog "\[ngBot\] Error :: Unable to invite \"$nick\" to \"$chan\", I'm not opped."
+			return 0
 		} else {
 			putquick "INVITE $nick $chan"
+			return 1
 		}
 	}
 
@@ -966,12 +980,10 @@ namespace eval ::ngBot::module::glftpd {
 					putlog "\[ngBot\] Error :: Unable to open user file for \"$user\" ($error)."
 				}
 
-				if {[${ns}::flagcheck $flags "6"]} {
-					## Deleted, but the password works until the purge.
+				if {[${ns}::flagcheck $flags "6"] || ![${ns}::inviteuser $nick $user $group $flags]} {
+					## Deleted or not authorised for any channel.
 					set bad 1
 					set output "$theme(PREFIX)$announce(BADMSGINVITE)"
-				} else {
-					${ns}::inviteuser $nick $user $group $flags
 				}
 			} else {
 				set bad 1
@@ -983,7 +995,8 @@ namespace eval ::ngBot::module::glftpd {
 				set output [${np}::replacevar $output "%u_name" $user]
 				set output [${np}::replacevar $output "%u_host" $host]
 				set output [${np}::replacevar $output "%g_name" $group]
-				${np}::sndall "MSGINVITE" "DEFAULT" [${np}::replacebasic $output "INVITE"]
+				set eventtype [expr {$bad == 1 ? "BADMSGINVITE" : "MSGINVITE"}]
+				${np}::sndall $eventtype "DEFAULT" [${np}::replacebasic $output "INVITE"]
 			}
 		}
 		return

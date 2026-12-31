@@ -28,6 +28,7 @@ try "variables in a field aren't expanded"             {leak $::SECRET here}   {
 try "backslash in a field is kept"                     {AC\DC %T{ac\dc}}       {AC\DC Ac\dc}
 try "case markers render"                              {%T{hello world} %U{up} %L{DOWN}} {Hello world UP down}
 try "bold/underline render around a bracketed word"    {%b{new} [stats] %u{dir}} {<b>new<b> [stats] <u>dir<u>}
+try "undefined color code renders text without crashing" {rel %c9{tag} end} {rel tag end}
 EOF
 tclsh "$WORK/tr.tcl" "$TREE/sitebot/ngBot.tcl" >"$WORK/tr.o" 2>&1
 grep -q '^PASS\|^FAIL' "$WORK/tr.o" || _no "themereplace test script ran" "$(head -c200 "$WORK/tr.o")"
@@ -389,12 +390,67 @@ feed 1 "$date \[123     \] INVITE: evil bob g 1: id@host (2001:db8::1): Login fa
 check "a failed login can't fake an INVITE" [expr {![sent "INVITE *"]}]
 feed 1 "$date \[123     \] INVITE: evil bob g 1"
 check "login.log can't carry an INVITE" [expr {![sent "INVITE *"]}]
+feed 1 "$date \[123     \] SETTOPIC: #main pwned"
+check "login.log can't forge SETTOPIC" [expr {[llength $::sent] == 0}]
+set rc [::ngBot::parselogin "DELUSER: 'op' deleted user 'bob'." ev data]
+check "parselogin rejects forged DELUSER" [expr {!$rc}]
+set rc [::ngBot::parselogin "LOGIN: id@host 1.2.3.4 bnc bob grp tag" ev data]
+check "parselogin still accepts LOGIN" [expr {$rc && $ev eq "LOGIN"}]
 set rc [::ngBot::parselogin "joe: id@host (2001:db8::1): Login failure. (wrong password)" ev data]
 check "an IPv6 login failure is recognised" [expr {$rc && $ev eq "BADPASSWORD" && $data eq "joe id@host 2001:db8::1"}]
 set rc [::ngBot::parselogin "joe: id@host (192.0.2.1): Login failure. (wrong password)" ev data]
 check "an IPv4 login failure is recognised" [expr {$rc && $ev eq "BADPASSWORD" && $data eq "joe id@host 192.0.2.1"}]
+set ::post_fired 0
+proc ::test_post_inv args { incr ::post_fired }
+lappend ::ngBot::postcommand(INVITEUSER) ::test_post_inv
 feed 0 "$date INVITE: \"evil #STAFF\" \"bob\" \"users\" \"3\" \"tag\""
-check "a nick with a space can't add a channel" [expr {![sent "INVITE *"]}]
+check "a nick with a space can't add a channel or fire postcommand" [expr {![sent "INVITE *"] && $::post_fired == 0}]
+set ::ngBot::invite_channels_rights "!*"
+feed 0 "$date INVITE: \"alice\" \"bob\" \"users\" \"3\" \"tag\""
+check "unauthorized invite doesn't fire postcommand" [expr {![sent "INVITE *"] && $::post_fired == 0}]
+set ::ngBot::invite_channels_rights "*"
+set ::ngBot::postcommand(INVITEUSER) {}
+
+# Disabled event still runs precommand (DeluserBan on DELUSER, Blow on SETTOPIC) without announcing
+set ::pre_fired 0
+proc ::test_pre_del {ev sec data} { incr ::pre_fired; return 1 }
+lappend ::ngBot::precommand(DELUSER) ::test_pre_del
+set ::ngBot::disable(DELUSER) 1
+feed 2 "$date \[123     \] 'op' deleted user 'bob'."
+check "disabled DELUSER still runs precommand without announcing" [expr {$::pre_fired == 1 && [llength $::sent] == 0}]
+set ::ngBot::precommand(DELUSER) {}
+
+# BADMSGINVITE honours redirect(BADMSGINVITE)
+set ::ngBot::disable(BADMSGINVITE) 0
+set ::ngBot::redirect(BADMSGINVITE) "#staff-alerts"
+set ::sent {}; ::ngBot::module::glftpd::cmd_invite nick u@h * "boss wrongpw"
+check "BADMSGINVITE honours redirect(BADMSGINVITE)" [sent "PRIVMSG #staff-alerts :*"]
+unset ::ngBot::redirect(BADMSGINVITE)
+set ::ngBot::disable(BADMSGINVITE) 1
+
+# getoptions -max with leading zero cannot bypass maximum_results
+set res 0; set oth ""
+::ngBot::getoptions "-max 099999" res oth
+check "getoptions caps leading-zero -max at maximum_results" [expr {$res == $::ngBot::maximum_results}]
+
+# announcetochancheck matches configured prefixes when bindnopre is TRUE
+set ::ngBot::cmdpre [list "!pn" "!"]
+set ::ngBot::bindnopre "TRUE"
+set ::ngBot::announcetochan(FREE) "YES"
+check "announcetochancheck matches !pnfree with bindnopre TRUE" [expr {[::ngBot::announcetochancheck "!pnfree" "NO"] eq "YES"}]
+
+# checkchan matches channels with glob metacharacters literally
+set ::ngBot::disable(TRIGINALLCHAN) 1
+set ::ngBot::mainchan "#\[site\]"
+set ::cc_ok 0
+proc ::run_cc {} { ::ngBot::checkchan nick "#\[site\]"; set ::cc_ok 1 }
+::run_cc
+check "checkchan matches literal bracketed channel name" [expr {$::cc_ok == 1}]
+set ::ngBot::mainchan "#main"
+
+# format_speed does not crash on empty string
+set rc_fs [catch {::ngBot::format_speed "" TEST} fs_out]
+check "format_speed handles empty speed without error" [expr {$rc_fs == 0 && $fs_out eq ""}]
 
 proc msginvite {argv} { set ::sent {}; set ::logged {}; ::ngBot::module::glftpd::cmd_invite nick u@h * $argv }
 msginvite "boss pw"
@@ -407,7 +463,12 @@ check "SITE INVITE refuses a deleted siteop everywhere" [expr {![sent "INVITE *"
 feed 0 "$date INVITE: \"alice\" \"brace\" \"users\" \"3\" \"tag\"" $next
 check "a brace in a user file's tagline doesn't stop the invite" [expr {[sent "INVITE alice #main"] && [sent "*NextRel*"]}]
 feed 0 "$date NEWDIR: \"/site/x/a%c9{x}\" \"bob\" \"users\" \"t\"" $next
-check "a line that fails doesn't drop the next one" [sent "*NextRel*"]
+check "undefined color code in release name doesn't drop announce or next line" [expr {[llength $::sent] == 2 && [sent "*NextRel*"]}]
+proc ::test_throw_once {ev sec data} { if {[string match "*BoomRel*" [lindex $data 0]]} { error "boom" }; return 1 }
+lappend ::ngBot::precommand(NEWDIR) ::test_throw_once
+feed 0 "$date NEWDIR: \"/site/x/BoomRel\" \"bob\" \"users\" \"t\"" $next
+set ::ngBot::precommand(NEWDIR) {}
+check "a failing line doesn't drop the next one" [sent "*NextRel*"]
 feed 0 "$date NEWDIR: \"/site/x/a%l08{x}\" \"bob\" \"users\" \"t\"" $next
 check "a padding width with a leading zero renders" [expr {[llength $::sent] == 2}]
 

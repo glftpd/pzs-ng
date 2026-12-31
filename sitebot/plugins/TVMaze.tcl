@@ -244,15 +244,16 @@ namespace eval ::ngBot::plugin::TVMaze {
 		variable tvmaze
 
 		if {[llength $args] == 5} {
-			${np}::checkchan [lindex $args 2] [lindex $args 3]
+			${np}::checkchan [lindex $args 0] [lindex $args 3]
 
 			set trigger $tvmaze(ctrigger)
+			set target [lindex $args 3]
+			set text [lindex $args 4]
 		} else {
 			set trigger $tvmaze(ptrigger)
+			set target [lindex $args 0]
+			set text [lindex $args 3]
 		}
-
-		set text [lindex $args [expr { [llength $args] - 1 }]]
-		set target [lindex $args [expr { [llength $args] - 2 }]]
 
 		if {[string equal $text ""]} {
 			${np}::sndone $target "TVMaze Syntax :: $trigger <string> (eg: $trigger Stargate SG-1 S02E10)"
@@ -399,7 +400,9 @@ namespace eval ::ngBot::plugin::TVMaze {
 		regexp {\"id\":(\d+)} $data -> info(show_id)
 		regexp {\"name\":\"(.*?)\"} $data -> info(show_name)
 		regexp {\"url\":\"(.*?)\"} $data -> info(show_url)
-		set info(show_url) [regsub {^http:} $info(show_url) "https:"]
+		if {[info exists info(show_url)]} {
+			set info(show_url) [regsub {^http:} $info(show_url) "https:"]
+		}
 		regexp {\"status\":\"(.*?)\"} $data -> info(show_status)
 		regexp {\"country\":.*?\"code\":\"(.*?)\"} $data -> info(show_country)
 		regexp {\"premiered\":\"(.*?)\"} $data -> info(show_premiered)
@@ -491,24 +494,25 @@ namespace eval ::ngBot::plugin::TVMaze {
 		}
 
 		# in case of SXXEXX
-		if {![string equal "$season" ""] && ![string equal "$epnumber" ""]} {
+		if {[info exists info(show_id)] && ![string equal "$season" ""] && ![string equal "$epnumber" ""]} {
 			set data [GetFromApi "https://api.tvmaze.com/shows/${info(show_id)}/episodebynumber?season=${season}&number=${epnumber}" ""]
 			if {[string equal "Connection" [string range $data 0 9]]} {
 				return -code error $data
 			}
 
-			regexp {\"name\":\"(.*?)\"} $data -> info(episode_title)
-			regexp {\"url\":\"(.*?)\"} $data -> info(episode_url)
-			set info(episode_url) [regsub {^http:} $info(episode_url) "https:"]
-			regexp {\"airdate\":\"(.*?)\"} $data -> info(episode_original_airdate)
+			if {[regexp {\"url\":\"(.*?)\"} $data -> info(episode_url)]} {
+				set info(episode_url) [regsub {^http:} $info(episode_url) "https:"]
+				regexp {\"name\":\"(.*?)\"} $data -> info(episode_title)
+				regexp {\"airdate\":\"(.*?)\"} $data -> info(episode_original_airdate)
 
-			regexp {\"season\":(\d+)} $data -> info(episode_season)
-			regexp {\"number\":(\d+)} $data -> info(episode_number)
+				regexp {\"season\":(\d+)} $data -> info(episode_season)
+				regexp {\"number\":(\d+)} $data -> info(episode_number)
 
-			if {[info exists info(episode_season)] && [info exists info(episode_number)]} {
-				set episode_season [format S%02d $info(episode_season)]
-				set episode_number [format E%02d $info(episode_number)]
-				set info(episode_season_episode) "${episode_season}${episode_number}"
+				if {[info exists info(episode_season)] && [info exists info(episode_number)]} {
+					set episode_season [format S%02d $info(episode_season)]
+					set episode_number [format E%02d $info(episode_number)]
+					set info(episode_season_episode) "${episode_season}${episode_number}"
+				}
 			}
 		}
 
