@@ -40,8 +40,8 @@ AC_ARG_WITH(ssl,
       ;;
     *)
 dnl A whole whack of possible places where this might be
-      test -f $withval/openssl/ssl.h && SSL_INCLUDE="$withval"
-      test -f $withval/include/openssl/ssl.h && SSL_INCLUDE="$withval/include"
+      test -f $withval/openssl/ssl.h && SSL_INCLUDE="-I$withval"
+      test -f $withval/include/openssl/ssl.h && SSL_INCLUDE="-I$withval/include"
 
       test -f $withval/lib/libssl.a && SSL_LIB="$withval/lib"
       test -f $withval/lib/ssl/libssl.a && SSL_LIB="$withval/lib/ssl"
@@ -58,11 +58,12 @@ dnl A whole whack of possible places where this might be
       test -f $withval/openssl/libcrypto.a && CRYPTO_LIB="$withval/openssl"
 
       if test -n "$SSL_INCLUDE" && test -n "$SSL_LIB" && test -n "$CRYPTO_LIB"; then
-        SSL_LIBS="-lssl -lcrypto -L$SSL_LIB -L$CRYPTO_LIB";
+        SSL_LIBS="-L$SSL_LIB -L$CRYPTO_LIB -lssl -lcrypto";
         AC_DEFINE(PZSNG_SSL_EXT)
         AC_MSG_RESULT(yes)
       else
         AC_MSG_RESULT(no)
+	SSL_INCLUDE="";
 	SSL_LIBS="";
         dnl AC_MSG_ERROR([You requested SSL support, but OpenSSL was not found. Please supply a pathname to OpenSSL])
       fi ;;

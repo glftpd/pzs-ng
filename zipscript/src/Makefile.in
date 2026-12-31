@@ -10,6 +10,7 @@ CC=@CC@
 CFLAGS=@CFLAGS@ @STATIC@ @NOFORMAT@ @USING_GLFTPD@ @USING_FLUFFER@ @GLVERSION@ @FLAC_HEADERS@ -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE @DEFS@ -I../include/ -I../../ -I../../lib/
 LDFLAGS=@LDFLAGS@
 LIBS=@LIBS@
+FLAC_LIBS=@FLAC_LIBS@
 RM=@RM@ -f
 INSTALL=@INSTALL@
 STRLCPY=../../lib/strl/strlcpy.o
@@ -41,10 +42,10 @@ scandir.o:
 	$(CC) $(CFLAGS) -o scandir.o -c scandir.c $(LIBS) $(LDFLAGS)
 
 zipscript-c: $(ZS-OBJECTS) $(ZS-DEPEND) $(SUNOBJS)
-	$(CC) $(CFLAGS) -o $@ $(ZS-OBJECTS) $(SUNOBJS) $(LIBS) $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ $(ZS-OBJECTS) $(SUNOBJS) $(LIBS) $(FLAC_LIBS) $(LDFLAGS)
 
 postdel: $(PD-OBJECTS)
-	$(CC) $(CFLAGS) -o $@ $(PD-OBJECTS) $(LIBS) $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ $(PD-OBJECTS) $(LIBS) $(FLAC_LIBS) $(LDFLAGS)
 
 racestats: $(RS-OBJECTS)
 	$(CC) $(CFLAGS) -o $@ $(RS-OBJECTS) $(LIBS) $(LDFLAGS)
@@ -65,19 +66,19 @@ ng-chown: $(CH-OBJECTS)
 	$(CC) $(CFLAGS) -o $@ $(CH-OBJECTS) $(SUNOBJS) $(LIBS) $(LDFLAGS)
 
 audiosort: $(AS-OBJECTS)
-	$(CC) $(CFLAGS) -o $@ $(AS-OBJECTS) $(LIBS) $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ $(AS-OBJECTS) $(LIBS) $(FLAC_LIBS) $(LDFLAGS)
 
 rescan: $(SC-OBJECTS)
-	$(CC) $(CFLAGS) -o $@ $(SC-OBJECTS) $(LIBS) $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ $(SC-OBJECTS) $(LIBS) $(FLAC_LIBS) $(LDFLAGS)
 
 postunnuke: $(PU-OBJECTS)
-	$(CC) $(CFLAGS) -o $@ $(PU-OBJECTS) $(LIBS) $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ $(PU-OBJECTS) $(LIBS) $(FLAC_LIBS) $(LDFLAGS)
 
 install:
 	if [ "x$(using_glftpd)" != "x" ] && [ ! -e "$(bindir)" ]; then exit 1; fi
 	if [ ! -e "$(bindir)" ]; then mkdir -p -m755 "$(bindir)"; fi
 	if [ "x$(using_glftpd)" != "x" ] && [ ! -e "$(prefix)$(storage)" ]; then mkdir -p -m1777 "$(prefix)$(storage)"; fi
-	-if [ "x$(using_fluffer)" = "x" ]; then chown 0:0 $(prefix)$(storage); chmod 1777 $(prefix)$(storage); fi
+	-if [ "x$(using_glftpd)" != "x" ] && [ "x$(using_fluffer)" = "x" ]; then chown 0:0 $(prefix)$(storage); chmod 1777 $(prefix)$(storage); fi
 	if [ "x$(using_fluffer)" = "x" ] && [ -e $(prefix)$(datapath)/logs/glftpd.log ]; then chmod 666 $(prefix)$(datapath)/logs/glftpd.log; fi
 	install -m0755 zipscript-c "$(bindir)"
 	install -m0755 postdel "$(bindir)"
@@ -97,7 +98,7 @@ clean:
 
 uninstall:
 	rm -rf "$(prefix)$(storage)"
-	rm -f "$(bindir)"/{zipscript-c,postdel,postunnuke,racestats,cleanup,datacleaner,rescan,ng-undupe,ng-deldir,ng-chown,audiosort}
+	for b in zipscript-c postdel postunnuke racestats cleanup datacleaner rescan ng-undupe ng-deldir ng-chown audiosort; do $(RM) "$(bindir)/$$b"; done
 
 strip:
 	strip zipscript-c postdel postunnuke racestats cleanup datacleaner rescan audiosort $(NGSUID_BINS)

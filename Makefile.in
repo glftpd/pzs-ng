@@ -10,53 +10,55 @@ all: zs bot @SITEWHO@
 
 install: all
 	$(INSTALL) -m755 -d $(prefix)/bin
-	cd zipscript/src ; $(MAKE) install
-	if [ "x@SITEWHO@" != "x" ]; then cd sitewho ; $(MAKE) install; fi
-	cd sitebot/src ; $(MAKE) install
+	cd zipscript/src && $(MAKE) install
+	if [ "x@SITEWHO@" != "x" ]; then cd sitewho && $(MAKE) install; fi
+	cd sitebot/src && $(MAKE) install
 
 distclean: clean
 	rm -f *~ config.cache config.log config.status config.h
 	rm -rf autom4te.cache/
-	cd zipscript/src ; $(MAKE) distclean
-	cd sitebot/src ; $(MAKE) distclean
-	cd sitewho ; $(MAKE) distclean
-	cd lib ; $(MAKE) distclean
-	find . -name Makefile | xargs rm -f
+	cd zipscript/src && $(MAKE) distclean
+	cd sitebot/src && $(MAKE) distclean
+	cd sitewho && $(MAKE) distclean
+	cd lib && $(MAKE) distclean
+	find . -name Makefile -exec rm -f {} +
 
 clean:
-	find . -name '*.o' | xargs rm -f
-	cd zipscript/src ; $(MAKE) clean
-	cd sitebot/src ; $(MAKE) clean
-	cd sitewho ; $(MAKE) clean
-	cd lib ; $(MAKE) clean
+	find . -name '*.o' -exec rm -f {} +
+	cd zipscript/src && $(MAKE) clean
+	cd sitebot/src && $(MAKE) clean
+	cd sitewho && $(MAKE) clean
+	cd lib && $(MAKE) clean
 
 uninstall:
-	cd zipscript/src ; $(MAKE) uninstall
+	cd zipscript/src && $(MAKE) uninstall
+	if [ "x@SITEWHO@" != "x" ]; then cd sitewho && $(MAKE) uninstall; fi
+	cd sitebot/src && $(MAKE) uninstall
 
 zs: libs
 	@(printf "\n\033[1;37mGenerating ng-version: \033[0m")
 	@(./version.sh)
 	@(printf "\n\033[1;37mCompiling the zipscript\033[0m\n")
-	cd zipscript/src ; $(MAKE) all
+	cd zipscript/src && $(MAKE) all
 
 bot:
 	@(printf "\n\033[1;37mCompiling the bot binaries\033[0m\n")
-	cd sitebot/src ; $(MAKE) all
+	cd sitebot/src && $(MAKE) all
 
 swho:
 	@(printf "\n\033[1;37mCompiling the sitewho\033[0m\n")
-	cd sitewho/ ; $(MAKE) all
+	cd sitewho/ && $(MAKE) all
 
 libs:
 	@(printf "\n\033[1;37mCompiling the additional libraries\033[0m\n")
-	cd lib/ ; $(MAKE) all
+	cd lib/ && $(MAKE) all
 
 utils:
 	@(printf "\n\033[1;37mCompiling the extra utilities\033[0m\n")
-	cd zipscript/utils ; $(MAKE) all
+	cd zipscript/utils && $(MAKE) all
 
 strip:
-	cd zipscript/src ; $(MAKE) strip
-	cd sitewho ; $(MAKE) strip
-	cd sitebot/src ; $(MAKE) strip
+	cd zipscript/src && $(MAKE) strip
+	if [ "x@SITEWHO@" != "x" ]; then cd sitewho && $(MAKE) strip; fi
+	cd sitebot/src && $(MAKE) strip
 

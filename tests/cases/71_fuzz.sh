@@ -14,11 +14,12 @@ src="$WORK/fluffer/zipscript/src"
 CFL=$(sed -n 's/^CFLAGS=//p' "$src/Makefile")
 LDF=$(sed -n 's/^LDFLAGS=//p' "$src/Makefile")
 LBS=$(sed -n 's/^LIBS=//p' "$src/Makefile")
+FLB=$(sed -n 's/^FLAC_LIBS=//p' "$src/Makefile")
 # build an instrumented harness: harness + ZS sources compiled with afl-clang-fast + ASan
 if ! ( cd "$src" && AFL_QUIET=1 afl-clang-fast -g -O1 -fsanitize=address,undefined -I"$fz/inc" $CFL \
 	-Wno-error -o "$fz/h" "$TESTDIR/fixtures/h_fuzz.c" \
 	zsfunctions.c convert.c race-file.c helpfunctions.c stats.c mp3info.c abs2rel.c crc.c \
-	dizreader.c multimedia.c audiosort.c complete.c ../../lib/strl/strlcpy.o $LBS $LDF ) >"$fz/build.log" 2>&1; then
+	dizreader.c multimedia.c audiosort.c complete.c ../../lib/strl/strlcpy.o $LBS $FLB $LDF ) >"$fz/build.log" 2>&1; then
 	_no "fuzz harness built" "$(grep -m1 -E 'error|undefined' "$fz/build.log")"; summary; exit 0
 fi
 

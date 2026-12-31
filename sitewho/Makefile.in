@@ -26,5 +26,8 @@ distclean: clean
 clean:
 	$(RM) sitewho
 
+uninstall:
+	$(RM) "$(prefix)/bin/sitewho"
+
 strip:
 	strip sitewho

@@ -135,8 +135,10 @@ esac
 
 dnl sitestat5
 AC_ARG_ENABLE(ss5, AS_HELP_STRING([--enable-ss5], [compiles the zipscript for use with SiteStat 5]), [
-	CFLAGS="$CFLAGS -D_WITH_SS5"
-	! [[ -f zipscript/conf/zsconfig.h ]] && $CP -i zipscript/conf/zsconfig.h.ss5.dist zipscript/conf/zsconfig.h
+	if test "x$enableval" = "xyes"; then
+		CFLAGS="$CFLAGS -D_WITH_SS5"
+		! [[ -f zipscript/conf/zsconfig.h ]] && $CP -i zipscript/conf/zsconfig.h.ss5.dist zipscript/conf/zsconfig.h
+	fi
 	]
 )
 
@@ -156,32 +158,48 @@ AC_ARG_ENABLE(fluffer,
 
 dnl noformat
 NOFORMAT="-D_WITH_NOFORMAT"
-AC_ARG_ENABLE(format, AS_HELP_STRING([--enable-format], [compiles the zipscript to format the output]), NOFORMAT="")
+AC_ARG_ENABLE(format, AS_HELP_STRING([--enable-format], [compiles the zipscript to format the output]), [
+	if test "x$enableval" = "xyes"; then NOFORMAT=""; fi
+])
 
 dnl expert
 AC_ARG_ENABLE(expert, AS_HELP_STRING([--enable-expert], [expert mode - uses full config]), [
-	! [[ -f zipscript/conf/zsconfig.h ]] && $CP -i zipscript/conf/zsconfig.h.complete zipscript/conf/zsconfig.h
+	if test "x$enableval" = "xyes"; then
+		! [[ -f zipscript/conf/zsconfig.h ]] && $CP -i zipscript/conf/zsconfig.h.complete zipscript/conf/zsconfig.h
+	fi
 	]
 )
 
 dnl altwho
 ALTWHO="-D_WITH_ALTWHO"
-AC_ARG_ENABLE(altwho, AS_HELP_STRING([--disable-altwho], [compiles the sitewho to not use an alternative output on single user who lookups]), ALTWHO="")
+AC_ARG_ENABLE(altwho, AS_HELP_STRING([--disable-altwho], [compiles the sitewho to not use an alternative output on single user who lookups]), [
+	if test "x$enableval" = "xno"; then ALTWHO=""; fi
+])
 
 dnl flac_headers
 AC_ARG_ENABLE(flac, AS_HELP_STRING([--disable-flac], [disable flacinfo support]), , [enable_flac=check])
 
 FLAC_HEADERS=""
+FLAC_LIBS=""
 AS_IF([test "x$enable_flac" != xno], [
-              AC_CHECK_HEADERS([FLAC/metadata.h FLAC/format.h],[AC_SUBST([FLAC_HEADERS], ["-DHAVE_FLAC_HEADERS"])
-                  AC_SUBST([LDFLAGS], ["$LDFLAGS -lFLAC"])],
-                [if test "x$enable_flac" != xcheck; then
-                  AC_MSG_ERROR([Couldn't find required flacheaders. Install libflac development files if you want to have flacinfo support.])
-                 fi]
-              )])
+	AC_CHECK_HEADERS([FLAC/metadata.h FLAC/format.h])
+	if test "x$ac_cv_header_FLAC_metadata_h" = "xyes" && test "x$ac_cv_header_FLAC_format_h" = "xyes"; then
+		FLAC_HEADERS="-DHAVE_FLAC_HEADERS"
+		FLAC_LIBS="-lFLAC"
+	elif test "x$enable_flac" != "xcheck"; then
+		AC_MSG_ERROR([Couldn't find required flacheaders. Install libflac development files if you want to have flacinfo support.])
+	fi
+])
+AC_SUBST(FLAC_HEADERS)
+AC_SUBST(FLAC_LIBS)
 
 dnl Static linking :)
-AC_ARG_ENABLE(static, AS_HELP_STRING([--enable-static], [enable static linking of zs-c]), CFLAGS="$CFLAGS -static"; static="yes")
+AC_ARG_ENABLE(static, AS_HELP_STRING([--enable-static], [enable static linking of zs-c]), [
+	if test "x$enableval" = "xyes"; then
+		CFLAGS="$CFLAGS -static"
+		static="yes"
+	fi
+])
 if test "$static" = "yes"; then
   AC_MSG_RESULT([NOTICE: linking statically (--enable-static).])
 else
@@ -382,7 +400,7 @@ AC_CONFIG_FILES([Makefile zipscript/src/Makefile zipscript/utils/Makefile sitebo
 AC_OUTPUT
 
 if [[ ! -f zipscript/conf/zsconfig.h ]]; then
-    if [[ "x$USING_GLFTPD" == "x" ]]; then
+    if [[ "x$USING_GLFTPD" = "x" ]]; then
         $CP -i zipscript/conf/zsconfig.h.dist-nonglftpd zipscript/conf/zsconfig.h
     else
         $CP -i zipscript/conf/zsconfig.h.dist zipscript/conf/zsconfig.h

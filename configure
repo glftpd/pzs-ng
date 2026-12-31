@@ -658,6 +658,7 @@ USING_GLFTPD
 USING_FLUFFER
 NGSUID_BINS
 GLVERSION
+FLAC_LIBS
 FLAC_HEADERS
 SSL_INCLUDE
 SSL_LIBS
@@ -4525,8 +4526,8 @@ fi
 
       ;;
     *)
-      test -f $withval/openssl/ssl.h && SSL_INCLUDE="$withval"
-      test -f $withval/include/openssl/ssl.h && SSL_INCLUDE="$withval/include"
+      test -f $withval/openssl/ssl.h && SSL_INCLUDE="-I$withval"
+      test -f $withval/include/openssl/ssl.h && SSL_INCLUDE="-I$withval/include"
 
       test -f $withval/lib/libssl.a && SSL_LIB="$withval/lib"
       test -f $withval/lib/ssl/libssl.a && SSL_LIB="$withval/lib/ssl"
@@ -4543,7 +4544,7 @@ fi
       test -f $withval/openssl/libcrypto.a && CRYPTO_LIB="$withval/openssl"
 
       if test -n "$SSL_INCLUDE" && test -n "$SSL_LIB" && test -n "$CRYPTO_LIB"; then
-        SSL_LIBS="-lssl -lcrypto -L$SSL_LIB -L$CRYPTO_LIB";
+        SSL_LIBS="-L$SSL_LIB -L$CRYPTO_LIB -lssl -lcrypto";
         printf "%s\n" "#define PZSNG_SSL_EXT 1" >>confdefs.h
 
         { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
@@ -4551,6 +4552,7 @@ printf "%s\n" "yes" >&6; }
       else
         { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
 printf "%s\n" "no" >&6; }
+	SSL_INCLUDE="";
 	SSL_LIBS="";
               fi ;;
   esac
@@ -4983,8 +4985,10 @@ esac
 if test ${enable_ss5+y}
 then :
   enableval=$enable_ss5;
-	CFLAGS="$CFLAGS -D_WITH_SS5"
-	! [ -f zipscript/conf/zsconfig.h ] && $CP -i zipscript/conf/zsconfig.h.ss5.dist zipscript/conf/zsconfig.h
+	if test "x$enableval" = "xyes"; then
+		CFLAGS="$CFLAGS -D_WITH_SS5"
+		! [ -f zipscript/conf/zsconfig.h ] && $CP -i zipscript/conf/zsconfig.h.ss5.dist zipscript/conf/zsconfig.h
+	fi
 
 
 fi
@@ -5016,7 +5020,8 @@ NOFORMAT="-D_WITH_NOFORMAT"
 # Check whether --enable-format was given.
 if test ${enable_format+y}
 then :
-  enableval=$enable_format; NOFORMAT=""
+  enableval=$enable_format;
+	if test "x$enableval" = "xyes"; then NOFORMAT=""; fi
 fi
 
 
@@ -5024,7 +5029,9 @@ fi
 if test ${enable_expert+y}
 then :
   enableval=$enable_expert;
-	! [ -f zipscript/conf/zsconfig.h ] && $CP -i zipscript/conf/zsconfig.h.complete zipscript/conf/zsconfig.h
+	if test "x$enableval" = "xyes"; then
+		! [ -f zipscript/conf/zsconfig.h ] && $CP -i zipscript/conf/zsconfig.h.complete zipscript/conf/zsconfig.h
+	fi
 
 
 fi
@@ -5034,7 +5041,8 @@ ALTWHO="-D_WITH_ALTWHO"
 # Check whether --enable-altwho was given.
 if test ${enable_altwho+y}
 then :
-  enableval=$enable_altwho; ALTWHO=""
+  enableval=$enable_altwho;
+	if test "x$enableval" = "xno"; then ALTWHO=""; fi
 fi
 
 
@@ -5049,10 +5057,11 @@ fi
 
 
 FLAC_HEADERS=""
+FLAC_LIBS=""
 if test "x$enable_flac" != xno
 then :
 
-                     for ac_header in FLAC/metadata.h FLAC/format.h
+	for ac_header in FLAC/metadata.h FLAC/format.h
 do :
   as_ac_Header=`printf "%s\n" "ac_cv_header_$ac_header" | sed "$as_sed_sh"`
 ac_fn_c_check_header_compile "$LINENO" "$ac_header" "$as_ac_Header" "$ac_includes_default"
@@ -5061,25 +5070,26 @@ then :
   cat >>confdefs.h <<_ACEOF
 #define `printf "%s\n" "HAVE_$ac_header" | sed "$as_sed_cpp"` 1
 _ACEOF
- FLAC_HEADERS="-DHAVE_FLAC_HEADERS"
 
-                  LDFLAGS="$LDFLAGS -lFLAC"
-
-else case e in #(
-  e) if test "x$enable_flac" != xcheck; then
-                  as_fn_error $? "Couldn't find required flacheaders. Install libflac development files if you want to have flacinfo support." "$LINENO" 5
-                 fi
-               ;;
-esac
 fi
 
 done
+	if test "x$ac_cv_header_FLAC_metadata_h" = "xyes" && test "x$ac_cv_header_FLAC_format_h" = "xyes"; then
+		FLAC_HEADERS="-DHAVE_FLAC_HEADERS"
+		FLAC_LIBS="-lFLAC"
+	elif test "x$enable_flac" != "xcheck"; then
+		as_fn_error $? "Couldn't find required flacheaders. Install libflac development files if you want to have flacinfo support." "$LINENO" 5
+	fi
 fi
 
 # Check whether --enable-static was given.
 if test ${enable_static+y}
 then :
-  enableval=$enable_static; CFLAGS="$CFLAGS -static"; static="yes"
+  enableval=$enable_static;
+	if test "x$enableval" = "xyes"; then
+		CFLAGS="$CFLAGS -static"
+		static="yes"
+	fi
 fi
 
 if test "$static" = "yes"; then
@@ -6678,7 +6688,7 @@ fi
 
 
 if [ ! -f zipscript/conf/zsconfig.h ]; then
-    if [ "x$USING_GLFTPD" == "x" ]; then
+    if [ "x$USING_GLFTPD" = "x" ]; then
         $CP -i zipscript/conf/zsconfig.h.dist-nonglftpd zipscript/conf/zsconfig.h
     else
         $CP -i zipscript/conf/zsconfig.h.dist zipscript/conf/zsconfig.h

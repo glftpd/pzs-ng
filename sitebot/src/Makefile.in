@@ -43,6 +43,9 @@ clean:
 #	$(RM) ng-bw passchk showlog
 	$(RM) passchk showlog dl_speedtest
 
+uninstall:
+	for b in passchk showlog dl_speedtest; do $(RM) "$(prefix)/bin/$$b"; done
+
 strip:
-	strip passchk showlog dl_speedtest
+	strip $(targets)
 
