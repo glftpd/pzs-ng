@@ -840,6 +840,16 @@ END:
 	return retval;
 }
 
+static int
+index_cmp(const void *a, const void *b)
+{
+	const char *const *sa = a;
+	const char *const *sb = b;
+	int		d = strcasecmp(*sa, *sb);
+
+	return d ? d : strcmp(*sa, *sb);
+}
+
 /*
  * Modified	: 01.17.2002 Author	: Dark0n3
  *
@@ -851,11 +861,8 @@ create_indexfile(const char *racefile, struct VARS *raceI, char *f)
 {
 	int		fd;
 	FILE		*r;
-	int		l, n, m, c;
-	int		pos[raceI->total.files],
-			t_pos[raceI->total.files];
-	char		fname[raceI->total.files][NAME_MAX];
-
+	size_t		i, c = 0, cap = 0;
+	char		**fnames = NULL;
 	RACEDATA	rd;
 
 	if ((fd = open(racefile, O_RDONLY)) == -1) {
@@ -872,36 +879,64 @@ create_indexfile(const char *racefile, struct VARS *raceI, char *f)
 	}
 
 	/* Read filenames from race file */
-	c = 0;
 	while (read(fd, &rd, sizeof(RACEDATA)) == sizeof(RACEDATA)) {
 		if (rd.status == F_CHECKED) {
-			strlcpy(fname[c], rd.fname, NAME_MAX);
-			t_pos[c] = 0;
-			c++;
+			const char	*nul = memchr(rd.fname, '\0', sizeof(rd.fname));
+			size_t		len = nul ? (size_t)(nul - rd.fname) : sizeof(rd.fname);
+			char		*copy;
+
+			if (len >= NAME_MAX)
+				len = NAME_MAX - 1;
+			if (c == cap) {
+				size_t	new_cap;
+				char	**grown;
+
+				if (cap > SIZE_MAX / 2) {
+					d_log("create_indexfile: too many entries\n");
+					goto out_err;
+				}
+				new_cap = cap ? cap * 2 : 64;
+				if (new_cap > SIZE_MAX / sizeof(*grown)) {
+					d_log("create_indexfile: too many entries\n");
+					goto out_err;
+				}
+				grown = realloc(fnames, new_cap * sizeof(*grown));
+				if (!grown) {
+					d_log("create_indexfile: out of memory\n");
+					goto out_err;
+				}
+				fnames = grown;
+				cap = new_cap;
+			}
+			copy = malloc(len + 1);
+			if (!copy) {
+				d_log("create_indexfile: out of memory\n");
+				goto out_err;
+			}
+			memcpy(copy, rd.fname, len);
+			copy[len] = '\0';
+			fnames[c++] = copy;
 		}
 	}
 	close(fd);
+	fd = -1;
 
-	/* Sort with cache */
-	for (n = 0; n < c; n++) {
-		m = t_pos[n];
-		for (l = n + 1; l < c; l++) {
-			if (strcasecmp(fname[l], fname[n]) < 0)
-				m++;
-			else
-				t_pos[l]++;
-		}
-		pos[m] = n;
-	}
+	if (c > 1)
+		qsort(fnames, c, sizeof(*fnames), index_cmp);
 
 	/* Write to file and free memory */
 	if ((r = fopen(f, "w"))) {
-		for (n = 0; n < c; n++) {
-			m = pos[n];
-			fprintf(r, "%s\n", fname[m]);
-		}
+		for (i = 0; i < c; i++)
+			fprintf(r, "%s\n", fnames[i]);
 		fclose(r);
 	}
+
+out_err:
+	if (fd != -1)
+		close(fd);
+	for (i = 0; i < c; i++)
+		free(fnames[i]);
+	free(fnames);
 }
 
 /*

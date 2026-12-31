@@ -605,6 +605,66 @@ static int t_mp3hard(void)
 	             "truncated Xing MP3 leaves VBR fields deterministic with no fd leak");
 }
 
+/* create_indexfile(): must not allocate stack VLAs sized by raceI->total.files
+ * or overflow when racedata holds more F_CHECKED records than total.files. */
+static int t_indexfile(void)
+{
+	struct VARS v;
+	RACEDATA rd;
+	FILE *fp;
+	char buf[1024];
+	size_t n;
+	int i;
+	static const char *const names[] = {
+		"10_ten.mp3", "02_Two.mp3", "09_nine.mp3", "01_one.mp3",
+		"08_eight.mp3", "03_three.mp3", "07_seven.mp3", "04_four.mp3",
+		"06_six.mp3", "05_five.mp3"
+	};
+	static const char expected[] =
+		"01_one.mp3\n02_Two.mp3\n03_three.mp3\n04_four.mp3\n05_five.mp3\n"
+		"06_six.mp3\n07_seven.mp3\n08_eight.mp3\n09_nine.mp3\n10_ten.mp3\n";
+
+	/* 1. More F_CHECKED records than raceI->total.files (stack overflow on master) */
+	fp = fopen("idx_race", "wb");
+	for (i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) {
+		memset(&rd, 0, sizeof(rd));
+		rd.status = F_CHECKED;
+		strlcpy(rd.fname, names[i], sizeof(rd.fname));
+		fwrite(&rd, sizeof(rd), 1, fp);
+	}
+	memset(&rd, 0, sizeof(rd));
+	rd.status = F_BAD;
+	strlcpy(rd.fname, "00_bad.mp3", sizeof(rd.fname));
+	fwrite(&rd, sizeof(rd), 1, fp);
+	fclose(fp);
+
+	memset(&v, 0, sizeof(v));
+	v.total.files = 2;
+	create_indexfile("idx_race", &v, "idx.m3u");
+	fp = fopen("idx.m3u", "rb");
+	n = fp ? fread(buf, 1, sizeof(buf) - 1, fp) : 0;
+	if (fp) fclose(fp);
+	buf[n] = '\0';
+	unlink("idx_race");
+	unlink("idx.m3u");
+	if (check(strcmp(buf, expected) == 0,
+	          "create_indexfile() handles more records than total.files and sorts F_CHECKED entries"))
+		return 1;
+
+	/* 2. Empty racedata with total.files == 0 (zero-length VLA UB on master) */
+	fp = fopen("idx_empty", "wb");
+	fclose(fp);
+	memset(&v, 0, sizeof(v));
+	v.total.files = 0;
+	create_indexfile("idx_empty", &v, "idx_empty.m3u");
+	fp = fopen("idx_empty.m3u", "rb");
+	n = fp ? fread(buf, 1, sizeof(buf), fp) : 1;
+	if (fp) fclose(fp);
+	unlink("idx_empty");
+	unlink("idx_empty.m3u");
+	return check(n == 0, "create_indexfile() handles empty racedata with total.files == 0");
+}
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -624,6 +684,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "avi")) return t_avi();
 	if (!strcmp(t, "avihard")) return t_avihard();
 	if (!strcmp(t, "mp3hard")) return t_mp3hard();
+	if (!strcmp(t, "indexfile")) return t_indexfile();
 	if (!strcmp(t, "lenient")) return t_lenient();
 	if (!strcmp(t, "unpad")) return t_unpad();
 	if (!strcmp(t, "convrange")) return t_convrange();
