@@ -762,6 +762,97 @@ cleanup:
 	return ok ? 0 : 1;
 }
 
+/* readsfv(..., 1), delete_sfv(), and testfiles(): linear lookup equivalence,
+ * case-insensitive -missing unlink, and testfiles() compaction when a racedata
+ * entry is missing from disk. */
+static int t_sfvlookup(void)
+{
+	struct VARS v;
+	struct LOCATIONS loc;
+	SFVDATA sd;
+	RACEDATA rd;
+	FILE *fp;
+	unsigned int crc;
+	int ok = 1;
+
+	/* 1. readsfv(..., 1) with lenient dir matching */
+	fp = fopen("lk_sfv", "wb");
+	memset(&sd, 0, sizeof(sd));
+	sd.crc32 = 0x11111111U;
+	strlcpy(sd.fname, "some.file.r00", sizeof(sd.fname));
+	fwrite(&sd, sizeof(sd), 1, fp);
+	memset(&sd, 0, sizeof(sd));
+	sd.crc32 = 0x22222222U;
+	strlcpy(sd.fname, "other.r01", sizeof(sd.fname));
+	fwrite(&sd, sizeof(sd), 1, fp);
+	memset(&sd, 0, sizeof(sd));
+	sd.crc32 = 0x33333333U;
+	strlcpy(sd.fname, "third.r02", sizeof(sd.fname));
+	fwrite(&sd, sizeof(sd), 1, fp);
+	fclose(fp);
+
+	put("Some_File.r00", "a");
+	put("OTHER.R01", "b");
+	memset(&v, 0, sizeof(v));
+	strlcpy(v.file.name, "some_file.r00", sizeof(v.file.name));
+	crc = readsfv("lk_sfv", &v, 1);
+	if (crc != 0x11111111U || v.total.files != 3 || v.total.files_missing != 1)
+		ok = 0;
+	unlink("Some_File.r00");
+	unlink("OTHER.R01");
+	if (check(ok, "readsfv(..., 1) matches CRC and counts present files leniently"))
+		goto cleanup;
+
+	/* 2. delete_sfv() unlinks case-mismatched -missing markers without touching unrelated ones */
+	put("Some.File.r00-missing", "");
+	put("unrelated.r99-missing", "");
+	memset(&v, 0, sizeof(v));
+	delete_sfv("lk_sfv", &v);
+	if (fileexists("Some.File.r00-missing") || !fileexists("unrelated.r99-missing"))
+		ok = 0;
+	unlink("Some.File.r00-missing");
+	unlink("unrelated.r99-missing");
+	if (check(ok, "delete_sfv() unlinks case-mismatched -missing marker and keeps unrelated ones"))
+		goto cleanup;
+
+	/* 3. testfiles() compacts missing entries and updates remaining F_NOTCHECKED entries */
+	fp = fopen("lk_race", "wb");
+	memset(&rd, 0, sizeof(rd));
+	rd.crc32 = 0x11111111U;
+	rd.status = F_NOTCHECKED;
+	strlcpy(rd.fname, "some.file.r00", sizeof(rd.fname));
+	fwrite(&rd, sizeof(rd), 1, fp);
+	memset(&rd, 0, sizeof(rd));
+	rd.crc32 = 0x22222222U;
+	rd.status = F_NOTCHECKED;
+	strlcpy(rd.fname, "other.r01", sizeof(rd.fname));
+	fwrite(&rd, sizeof(rd), 1, fp);
+	fclose(fp);
+
+	put("other.r01", "data");
+	memset(&v, 0, sizeof(v));
+	memset(&loc, 0, sizeof(loc));
+	loc.sfv = "lk_sfv";
+	loc.race = "lk_race";
+	strlcpy(loc.path, "/site/test/Rel-GRP", sizeof(loc.path));
+	testfiles(&loc, &v, 0);
+
+	fp = fopen("lk_race", "rb");
+	if (!fp || fread(&rd, sizeof(rd), 1, fp) != 1 || fread(&sd, 1, 1, fp) != 0 ||
+	    strcmp(rd.fname, "other.r01") != 0 || rd.status != F_CHECKED ||
+	    !fileexists("some.file.r00-missing"))
+		ok = 0;
+	if (fp) fclose(fp);
+	unlink("other.r01");
+	unlink("some.file.r00-missing");
+	check(ok, "testfiles() drops missing record and persists F_CHECKED for subsequent entries");
+
+cleanup:
+	unlink("lk_sfv");
+	unlink("lk_race");
+	return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -783,6 +874,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "mp3hard")) return t_mp3hard();
 	if (!strcmp(t, "indexfile")) return t_indexfile();
 	if (!strcmp(t, "racedataio")) return t_racedataio();
+	if (!strcmp(t, "sfvlookup")) return t_sfvlookup();
 	if (!strcmp(t, "lenient")) return t_lenient();
 	if (!strcmp(t, "unpad")) return t_unpad();
 	if (!strcmp(t, "convrange")) return t_convrange();

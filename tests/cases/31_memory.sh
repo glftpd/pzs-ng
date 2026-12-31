@@ -31,4 +31,5 @@ unit avihard   "avinfo(): 0xffffffff chunk wrap, zero dwScale/height, and fd lea
 unit mp3hard   "get_audio_header_start()/get_mpeg_audio_info(): short ID3v2, bad synchsafe, truncated Xing"
 unit indexfile "create_indexfile(): heap allocation and qsort avoid stack/VLA overflow"
 unit racedataio "verify_racedata()/remove_from_race()/writerace()/readrace(): buffered I/O and no-op skip"
+unit sfvlookup "readsfv()/delete_sfv()/testfiles(): linear lookup, case-insensitive unlink, and missing compaction"
 summary

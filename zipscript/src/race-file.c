@@ -70,6 +70,244 @@ maketempdir(char *path)
 		d_log("maketempdir: Failed to create tempdir (%s): %s\n", full_path, strerror(errno));
 }
 
+static int read_racedata_chunk(int fd, RACEDATA *buf, size_t max_recs, size_t *out_recs, size_t *out_rem);
+static int append_racedata(RACEDATA **arr, size_t *len, size_t *cap, const RACEDATA *rd);
+static int rewrite_racedata(const char *path, const RACEDATA *recs, size_t count);
+
+/*
+ * Open-addressed FNV-1a string set and SFV lookup map, shared by readsfv(),
+ * delete_sfv(), testfiles(), and copysfv() to avoid O(n^2) rescans.
+ */
+struct nameset {
+	char		**slots;
+	size_t		cap;
+	size_t		len;
+};
+
+static uint32_t
+name_hash(const char *s)
+{
+	uint32_t	h = 2166136261u;
+
+	for (; *s; s++) {
+		h ^= (unsigned char)*s;
+		h *= 16777619u;
+	}
+	return h;
+}
+
+static int
+nameset_grow(struct nameset *ns)
+{
+	size_t		new_cap;
+	char		**new_slots;
+	size_t		i, mask;
+
+	if (ns->cap > SIZE_MAX / 2)
+		return -1;
+	new_cap = ns->cap ? ns->cap * 2 : 64;
+	if (new_cap > SIZE_MAX / sizeof(*new_slots))
+		return -1;
+	new_slots = calloc(new_cap, sizeof(*new_slots));
+	if (!new_slots)
+		return -1;
+	mask = new_cap - 1;
+	for (i = 0; i < ns->cap; i++) {
+		if (ns->slots[i]) {
+			size_t idx = (size_t)name_hash(ns->slots[i]) & mask;
+
+			while (new_slots[idx])
+				idx = (idx + 1) & mask;
+			new_slots[idx] = ns->slots[i];
+		}
+	}
+	free(ns->slots);
+	ns->slots = new_slots;
+	ns->cap = new_cap;
+	return 0;
+}
+
+static int
+nameset_has(const struct nameset *ns, const char *name)
+{
+	size_t		mask, idx;
+
+	if (!ns->cap)
+		return 0;
+	mask = ns->cap - 1;
+	idx = (size_t)name_hash(name) & mask;
+	while (ns->slots[idx]) {
+		if (!strcmp(ns->slots[idx], name))
+			return 1;
+		idx = (idx + 1) & mask;
+	}
+	return 0;
+}
+
+/* returns 1 if already present, 0 if inserted, -1 on allocation failure */
+static int
+nameset_add(struct nameset *ns, const char *name)
+{
+	size_t		mask, idx;
+	char		*copy;
+
+	if (ns->len * 2 >= ns->cap && nameset_grow(ns) != 0)
+		return -1;
+	mask = ns->cap - 1;
+	idx = (size_t)name_hash(name) & mask;
+	while (ns->slots[idx]) {
+		if (!strcmp(ns->slots[idx], name))
+			return 1;
+		idx = (idx + 1) & mask;
+	}
+	copy = strdup(name);
+	if (!copy)
+		return -1;
+	ns->slots[idx] = copy;
+	ns->len++;
+	return 0;
+}
+
+static void
+nameset_free(struct nameset *ns)
+{
+	size_t		i;
+
+	for (i = 0; i < ns->cap; i++)
+		free(ns->slots[i]);
+	free(ns->slots);
+	ns->slots = NULL;
+	ns->cap = ns->len = 0;
+}
+
+/* two names get the same key when lenient_compare() says they match */
+static char *
+lenient_key(char *key, size_t size, const char *name)
+{
+#if (sfv_lenient)
+	char		*p;
+#endif
+
+	strlcpy(key, name, size);
+#if (sfv_cleanup_lowercase)
+	strtolower(key);
+#endif
+#if (sfv_lenient)
+	for (p = key; (p = strpbrk(p, " ,.-_")); p++)
+		*p = '*';
+#endif
+	return key;
+}
+
+struct sfventry {
+	char		*key;
+	char		*fname;
+	unsigned int	crc32;
+};
+
+struct sfvmap {
+	struct sfventry	*slots;
+	size_t		cap;
+	size_t		len;
+};
+
+static int
+sfvmap_grow(struct sfvmap *m)
+{
+	size_t		new_cap, i, mask;
+	struct sfventry	*new_slots;
+
+	if (m->cap > SIZE_MAX / 2)
+		return -1;
+	new_cap = m->cap ? m->cap * 2 : 64;
+	if (new_cap > SIZE_MAX / sizeof(*new_slots))
+		return -1;
+	new_slots = calloc(new_cap, sizeof(*new_slots));
+	if (!new_slots)
+		return -1;
+	mask = new_cap - 1;
+	for (i = 0; i < m->cap; i++) {
+		if (m->slots[i].key) {
+			size_t idx = (size_t)name_hash(m->slots[i].key) & mask;
+
+			while (new_slots[idx].key)
+				idx = (idx + 1) & mask;
+			new_slots[idx] = m->slots[i];
+		}
+	}
+	free(m->slots);
+	m->slots = new_slots;
+	m->cap = new_cap;
+	return 0;
+}
+
+static int
+sfvmap_put(struct sfvmap *m, const char *key, const char *fname, unsigned int crc32)
+{
+	size_t		mask, idx;
+	char		*kcopy, *fcopy;
+
+	if (m->len * 2 >= m->cap && sfvmap_grow(m) != 0)
+		return -1;
+	mask = m->cap - 1;
+	idx = (size_t)name_hash(key) & mask;
+	while (m->slots[idx].key) {
+		if (!strcmp(m->slots[idx].key, key)) {
+			fcopy = strdup(fname);
+			if (!fcopy)
+				return -1;
+			free(m->slots[idx].fname);
+			m->slots[idx].fname = fcopy;
+			m->slots[idx].crc32 = crc32;
+			return 0;
+		}
+		idx = (idx + 1) & mask;
+	}
+	kcopy = strdup(key);
+	fcopy = kcopy ? strdup(fname) : NULL;
+	if (!kcopy || !fcopy) {
+		free(kcopy);
+		free(fcopy);
+		return -1;
+	}
+	m->slots[idx].key = kcopy;
+	m->slots[idx].fname = fcopy;
+	m->slots[idx].crc32 = crc32;
+	m->len++;
+	return 0;
+}
+
+static const struct sfventry *
+sfvmap_get(const struct sfvmap *m, const char *key)
+{
+	size_t		mask, idx;
+
+	if (!m->cap)
+		return NULL;
+	mask = m->cap - 1;
+	idx = (size_t)name_hash(key) & mask;
+	while (m->slots[idx].key) {
+		if (!strcmp(m->slots[idx].key, key))
+			return &m->slots[idx];
+		idx = (idx + 1) & mask;
+	}
+	return NULL;
+}
+
+static void
+sfvmap_free(struct sfvmap *m)
+{
+	size_t		i;
+
+	for (i = 0; i < m->cap; i++) {
+		free(m->slots[i].key);
+		free(m->slots[i].fname);
+	}
+	free(m->slots);
+	m->slots = NULL;
+	m->cap = m->len = 0;
+}
+
 /*
  * Modified	: 2002.01.16	Author	: Dark0n3
  * Modified	: 2011.08.10	by	: Sked
@@ -80,7 +318,11 @@ readsfv(const char *path, struct VARS *raceI, int getfcount)
 {
 	unsigned int	crc = 0;
 	FILE		*sfvfile;
-	DIR		*dir;
+	DIR		*dir = NULL;
+	struct nameset	present = { NULL, 0, 0 };
+	int		present_ok = 1;
+	char		key[NAMEMAX + 8];
+	struct dirent	*dp;
 
 	SFVDATA		sd;
 
@@ -100,11 +342,20 @@ readsfv(const char *path, struct VARS *raceI, int getfcount)
 
 	d_log("readsfv: Reading data from sfv for (%s)\n", raceI->file.name);
 
-	dir = opendir(".");
+	if (getfcount) {
+		dir = opendir(".");
+		while (dir && present_ok && (dp = readdir(dir))) {
+			if (nameset_add(&present, lenient_key(key, sizeof(key), dp->d_name)) < 0) {
+				d_log("readsfv: out of memory indexing directory, falling back to scan\n");
+				present_ok = 0;
+			}
+		}
+	}
 
 	raceI->total.files = 0;
 
 	while (fread(&sd, sizeof(SFVDATA), 1, sfvfile)) {
+		sd.fname[NAMEMAX - 1] = '\0';
 		raceI->total.files++;
 
 		if (lenient_compare(raceI->file.name, sd.fname)) {
@@ -113,10 +364,11 @@ readsfv(const char *path, struct VARS *raceI, int getfcount)
 			strlcpy(raceI->file.unlink, sd.fname, sizeof(raceI->file.unlink));
 		}
 
-		if (getfcount && findfile(dir, sd.fname))
+		if (getfcount && (present_ok ? nameset_has(&present, lenient_key(key, sizeof(key), sd.fname)) : (findfile(dir, sd.fname) != NULL)))
 			raceI->total.files_missing--;
 	}
 
+	nameset_free(&present);
 	if (dir)
 		closedir(dir);
 	fclose(sfvfile);
@@ -195,8 +447,12 @@ update_sfvdata(const char *path, const char *fname, const unsigned int crc)
 void
 delete_sfv(const char *path, struct VARS *raceI)
 {
-	char		*f = 0, missing_fname[NAME_MAX];
+	char		missing_fname[NAMEMAX + 8], key[NAMEMAX + 8];
 	FILE		*sfvfile;
+	DIR		*dir;
+	struct dirent	*dp;
+	struct nameset	targets = { NULL, 0, 0 };
+	int		targets_ok = 1;
 
 	SFVDATA		sd;
 
@@ -207,14 +463,41 @@ delete_sfv(const char *path, struct VARS *raceI)
 	}
 
 	while (fread(&sd, sizeof(SFVDATA), 1, sfvfile)) {
-		safe_snprintf(missing_fname, NAME_MAX, "%s-missing", sd.fname);
-		if ((f = findfilename(missing_fname, f, raceI)))
-                {
-			if (unlink(missing_fname) < 0)
-                            d_log("delete_sfv: Couldn't unlink missing-indicator '%s': %s\n", missing_fname, strerror(errno));
-                }
+		sd.fname[NAMEMAX - 1] = '\0';
+		snprintf(missing_fname, sizeof(missing_fname), "%s-missing", sd.fname);
+		strtolower(missing_fname);
+		if (targets_ok && nameset_add(&targets, missing_fname) < 0) {
+			d_log("delete_sfv: out of memory indexing missing markers, falling back\n");
+			targets_ok = 0;
+		}
 	}
-	ng_free(f);
+
+	if (targets_ok) {
+		if ((dir = opendir(".")) != NULL) {
+			while ((dp = readdir(dir))) {
+				strlcpy(key, dp->d_name, sizeof(key));
+				strtolower(key);
+				if (nameset_has(&targets, key) && unlink(dp->d_name) < 0)
+					d_log("delete_sfv: Couldn't unlink missing-indicator '%s': %s\n", dp->d_name, strerror(errno));
+			}
+			closedir(dir);
+		}
+	} else {
+		char *f = NULL;
+
+		rewind(sfvfile);
+		while (fread(&sd, sizeof(SFVDATA), 1, sfvfile)) {
+			sd.fname[NAMEMAX - 1] = '\0';
+			snprintf(missing_fname, sizeof(missing_fname), "%s-missing", sd.fname);
+			if ((f = findfilename(missing_fname, f, raceI))) {
+				if (unlink(f) < 0)
+					d_log("delete_sfv: Couldn't unlink missing-indicator '%s': %s\n", f, strerror(errno));
+			}
+		}
+		ng_free(f);
+	}
+
+	nameset_free(&targets);
 	fclose(sfvfile);
 }
 
@@ -270,41 +553,75 @@ read_write_leader(const char *path, struct VARS *raceI, struct USERINFO *userI)
 void
 testfiles(struct LOCATIONS *locations, struct VARS *raceI, int rstatus)
 {
-	int		fd, lret, count;
-	char		*ext, target[PATH_MAX], real_file[PATH_MAX];
-	FILE		*racefile;
+	int		fd, sfv_ok = 1, had_short = 0;
+	char		*ext, target[PATH_MAX], real_file[PATH_MAX], key[NAMEMAX + 8];
+	FILE		*sfvfile;
 	unsigned int	Tcrc;
 	struct stat	filestat;
 	time_t		timenow;
-	RACEDATA	rd;
+	RACEDATA	buf[64], *recs = NULL;
+	SFVDATA		sd;
+	struct sfvmap	sfv = { NULL, 0, 0 };
+	size_t		nrecs = 0, cap = 0, chunk_recs, rem, i, kept = 0;
 
 	/* create if it doesn't exist yet and don't truncate if it does */
 	if ((fd = open(locations->race, O_CREAT | O_RDWR, 0666)) == -1) {
-		if (errno != EEXIST) {
-			d_log("testfiles: open(%s): %s\n", locations->race, strerror(errno));
-			remove_lock(raceI);
-			exit(EXIT_FAILURE);
-		}
-	}
-	close(fd);
-
-	if (!(racefile = fopen(locations->race, "r+"))) {
-		d_log("testfiles: fopen(%s) failed\n", locations->race);
+		d_log("testfiles: open(%s): %s\n", locations->race, strerror(errno));
 		remove_lock(raceI);
 		exit(EXIT_FAILURE);
 	}
+
+	for (;;) {
+		if (read_racedata_chunk(fd, buf, 64, &chunk_recs, &rem) == -1) {
+			d_log("testfiles: read(%s): %s\n", locations->race, strerror(errno));
+			close(fd);
+			free(recs);
+			remove_lock(raceI);
+			exit(EXIT_FAILURE);
+		}
+		for (i = 0; i < chunk_recs; i++) {
+			buf[i].fname[NAMEMAX - 1] = '\0';
+			if (append_racedata(&recs, &nrecs, &cap, &buf[i]) != 0) {
+				d_log("testfiles: out of memory\n");
+				close(fd);
+				free(recs);
+				remove_lock(raceI);
+				exit(EXIT_FAILURE);
+			}
+		}
+		if (rem != 0) {
+			had_short = 1;
+			break;
+		}
+		if (chunk_recs == 0)
+			break;
+	}
+	close(fd);
 
 	strlcpy(real_file, raceI->file.name, sizeof(real_file));
 
 	if (rstatus)
 		printf("\n");
 
-	count = 0;
-	rd.status = F_NOTCHECKED;
-	while ((fread(&rd, sizeof(RACEDATA), 1, racefile))) {
+	if (nrecs > 0 && (sfvfile = fopen(locations->sfv, "r"))) {
+		raceI->misc.release_type = raceI->data_type;
+		while (fread(&sd, sizeof(SFVDATA), 1, sfvfile)) {
+			sd.fname[NAMEMAX - 1] = '\0';
+			if (sfv_ok && sfvmap_put(&sfv, lenient_key(key, sizeof(key), sd.fname), sd.fname, (unsigned int)sd.crc32) != 0) {
+				d_log("testfiles: out of memory indexing sfvdata, falling back to readsfv\n");
+				sfv_ok = 0;
+			}
+		}
+		fclose(sfvfile);
+	}
+
+	for (i = 0; i < nrecs; i++) {
+		RACEDATA rd = recs[i];
+
 		if (update_lock(raceI, 1, 0) <= 0) {
 			d_log("testfiles: Lock is suggested removed. Will comply and exit\n");
-			fclose(racefile);
+			sfvmap_free(&sfv);
+			free(recs);
 			remove_lock(raceI);
 			exit(EXIT_FAILURE);
 		}
@@ -312,8 +629,20 @@ testfiles(struct LOCATIONS *locations, struct VARS *raceI, int rstatus)
 		if (*ext == '.')
 			ext++;
 		strlcpy(raceI->file.name, rd.fname, NAME_MAX);
-		Tcrc = readsfv(locations->sfv, raceI, 0);
+		if (sfv_ok) {
+			const struct sfventry *e = sfvmap_get(&sfv, lenient_key(key, sizeof(key), rd.fname));
+
+			if (e) {
+				Tcrc = e->crc32;
+				strlcpy(raceI->file.unlink, e->fname, sizeof(raceI->file.unlink));
+			} else {
+				Tcrc = 0;
+			}
+		} else {
+			Tcrc = readsfv(locations->sfv, raceI, 0);
+		}
 		timenow = time(NULL);
+		memset(&filestat, 0, sizeof(filestat));
 		stat(rd.fname, &filestat);
 		if (fileexists(rd.fname)) {
 			d_log("testfiles: Processing %s\n", rd.fname);
@@ -346,8 +675,6 @@ testfiles(struct LOCATIONS *locations, struct VARS *raceI, int rstatus)
 			rd.status = F_MISSING;
 			if (rstatus)
 				printf("File: %s MISSING!\n", rd.fname);
-			remove_from_race(locations->race, rd.fname, raceI);
-			--count;
 		}
 
 		if (rd.status == F_MISSING || rd.status == F_NOTCHECKED) {
@@ -380,156 +707,23 @@ testfiles(struct LOCATIONS *locations, struct VARS *raceI, int rstatus)
 		}
 
 		if (rd.status != F_MISSING) {
-			if ((lret = fseek(racefile, sizeof(RACEDATA) * count, SEEK_SET)) == -1) {
-				d_log("testfiles: fseek: %s\n", strerror(errno));
-				fclose(racefile);
-				remove_lock(raceI);
-				exit(EXIT_FAILURE);
-			}
-			if (fwrite(&rd, sizeof(RACEDATA), 1, racefile) == 0)
-				d_log("testfiles: write failed: %s\n", strerror(errno));
-
+			recs[kept++] = rd;
 			if (rd.status != F_BAD && !((timenow == filestat.st_ctime) && (filestat.st_mode & 0111)))
 				unlink_missing(rd.fname);
 		}
-		++count;
 	}
-	strlcpy(raceI->file.name, real_file, strlen(real_file)+1);
+
+	if (nrecs > 0 || had_short) {
+		if (rewrite_racedata(locations->race, recs, kept) != 0)
+			d_log("testfiles: rewrite(%s): %s\n", locations->race, strerror(errno));
+	}
+
+	sfvmap_free(&sfv);
+	free(recs);
+	strlcpy(raceI->file.name, real_file, sizeof(raceI->file.name));
 	raceI->total.files = raceI->total.files_missing = 0;
-	fclose(racefile);
 	d_log("testfiles: finished checking\n");
 }
-
-#if ( sfv_dupecheck == TRUE || create_missing_files == TRUE )
-/*
- * Open-addressed string set for copysfv(), so it does not have to reread
- * sfvdata or rescan the directory for every line.
- */
-struct nameset {
-	char		**slots;
-	size_t		cap;
-	size_t		len;
-};
-
-static uint32_t
-name_hash(const char *s)
-{
-	uint32_t	h = 2166136261u;
-
-	for (; *s; s++) {
-		h ^= (unsigned char)*s;
-		h *= 16777619u;
-	}
-	return h;
-}
-
-static int
-nameset_grow(struct nameset *ns)
-{
-	size_t		new_cap;
-	char		**new_slots;
-	size_t		i, mask;
-
-	if (ns->cap > SIZE_MAX / 2)
-		return -1;
-	new_cap = ns->cap ? ns->cap * 2 : 64;
-	if (new_cap > SIZE_MAX / sizeof(*new_slots))
-		return -1;
-	new_slots = calloc(new_cap, sizeof(*new_slots));
-	if (!new_slots)
-		return -1;
-	mask = new_cap - 1;
-	for (i = 0; i < ns->cap; i++) {
-		if (ns->slots[i]) {
-			size_t idx = (size_t)name_hash(ns->slots[i]) & mask;
-
-			while (new_slots[idx])
-				idx = (idx + 1) & mask;
-			new_slots[idx] = ns->slots[i];
-		}
-	}
-	free(ns->slots);
-	ns->slots = new_slots;
-	ns->cap = new_cap;
-	return 0;
-}
-
-#if ( create_missing_files == TRUE )
-static int
-nameset_has(const struct nameset *ns, const char *name)
-{
-	size_t		mask, idx;
-
-	if (!ns->cap)
-		return 0;
-	mask = ns->cap - 1;
-	idx = (size_t)name_hash(name) & mask;
-	while (ns->slots[idx]) {
-		if (!strcmp(ns->slots[idx], name))
-			return 1;
-		idx = (idx + 1) & mask;
-	}
-	return 0;
-}
-#endif
-
-/* returns 1 if already present, 0 if inserted, -1 on allocation failure */
-static int
-nameset_add(struct nameset *ns, const char *name)
-{
-	size_t		mask, idx;
-	char		*copy;
-
-	if (ns->len * 2 >= ns->cap && nameset_grow(ns) != 0)
-		return -1;
-	mask = ns->cap - 1;
-	idx = (size_t)name_hash(name) & mask;
-	while (ns->slots[idx]) {
-		if (!strcmp(ns->slots[idx], name))
-			return 1;
-		idx = (idx + 1) & mask;
-	}
-	copy = strdup(name);
-	if (!copy)
-		return -1;
-	ns->slots[idx] = copy;
-	ns->len++;
-	return 0;
-}
-
-static void
-nameset_free(struct nameset *ns)
-{
-	size_t		i;
-
-	for (i = 0; i < ns->cap; i++)
-		free(ns->slots[i]);
-	free(ns->slots);
-	ns->slots = NULL;
-	ns->cap = ns->len = 0;
-}
-#endif
-
-#if ( create_missing_files == TRUE )
-/* two names get the same key when lenient_compare() says they match */
-static char *
-lenient_key(char *key, size_t size, const char *name)
-{
-#if (sfv_lenient)
-	char		*p;
-#endif
-
-	strlcpy(key, name, size);
-#if (sfv_cleanup_lowercase)
-	strtolower(key);
-#endif
-#if (sfv_lenient)
-	for (p = key; (p = strpbrk(p, " ,.-_")); p++)
-		*p = '*';
-#endif
-	return key;
-}
-#endif
 
 /*
  * Modified	: 01.20.2002 Author	: Dark0n3
