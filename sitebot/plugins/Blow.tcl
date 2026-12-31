@@ -217,8 +217,9 @@ namespace eval ::ngBot::plugin::Blow {
 		set key [${ns}::getKey $channel]
 		if {[string equal $key ""]} { return $topic }
 		
-		if {[IsTrue [${ns}::matchChan $channel]] && [string equal [lindex $topic 0] "+OK"]} {
-			set topic [decrypt $key [lindex $topic 1]]
+		set ltopic [split $topic]
+		if {[IsTrue [${ns}::matchChan $channel]] && [string equal [lindex $ltopic 0] "+OK"]} {
+			set topic [decrypt $key [lindex $ltopic 1]]
 		}
 		return $topic
 	}
@@ -229,27 +230,34 @@ namespace eval ::ngBot::plugin::Blow {
 	# Breaks input into parts
 	#
 	proc breakLine {line lineArr} {
-		variable ns
 		variable maxLength
-		variable splitChar
 		upvar $lineArr broken
-		#${ns}::Debug "line: $line"
+
+		array unset broken
 		set length [string length $line]
+		if {$length == 0 || $maxLength <= 0} {
+			set broken(0) $line
+			return True
+		}
 
 		set pos 0
-		## round UP
-		set runs [expr round([expr $length/$maxLength]+0.5)]
-		## length of each new line
-		set partSize [expr round([expr $length/$runs]+0.5)]
-		#${ns}::Debug "maxLength: $maxLength, length: $length, runs: $runs, partsize: $partSize"
-
-		for {set i 0} {$i<$runs} {incr i} {
-			## heavy stuff
-			set newPart [string range $line $pos [expr $pos + $partSize]]
-
-			set broken($i) [string range $line $pos [expr [string last " " $newPart]+$pos]]
-			set pos [string last " " [string range $line $pos [expr $pos + $partSize]]]; incr pos
-			#${ns}::Debug "$i: $runs :: $pos"
+		set i 0
+		while {$pos < $length} {
+			set rem [expr {$length - $pos}]
+			if {$rem <= $maxLength} {
+				set broken($i) [string range $line $pos end]
+				break
+			}
+			set chunk [string range $line $pos [expr {$pos + $maxLength}]]
+			set sp [string last " " $chunk]
+			if {$sp > 0} {
+				set broken($i) [string range $chunk 0 [expr {$sp - 1}]]
+				set pos [expr {$pos + $sp + 1}]
+			} else {
+				set broken($i) [string range $line $pos [expr {$pos + $maxLength - 1}]]
+				set pos [expr {$pos + $maxLength}]
+			}
+			incr i
 		}
 		return True
 	}
@@ -342,6 +350,16 @@ namespace eval ::ngBot::plugin::Blow {
 
 		if {[info exists topicUsers]} {
 			if {[regexp -- {^([*]|)$} $topicUsers]} { return 1 }
+		}
+
+		return 0
+	}
+
+	proc is_keyxusers {} {
+		variable keyxUsers
+
+		if {[info exists keyxUsers]} {
+			if {[regexp -- {^([*]|)$} $keyxUsers]} { return 1 }
 		}
 
 		return 0
@@ -504,7 +522,7 @@ namespace eval ::ngBot::plugin::Blow {
 			return
 		}
 
-		if {![is_trustedusers]} {
+		if {![${ns}::is_keyxusers]} {
 			set ftp_user [${ns}::GetFtpUser $nick]
 
 			if {![${ns}::GetInfo $ftp_user ftp_group ftp_flags]} {
@@ -708,9 +726,17 @@ namespace eval ::ngBot::plugin::Blow {
 		variable ns
 		variable np
 		variable topicUsers
+		variable ${np}::disable
+		variable ${np}::redirect
 		if {[string equal $text ""] } {
+			if {[info exists disable(GETTOPIC)] && $disable(GETTOPIC) == 1} { return }
 			set topic [${ns}::GetTopic $channel]
-			${np}::sndall GETTOPIC DEFAULT [${np}::ng_format "GETTOPIC" "DEFAULT" [list $topic]]
+			set msg [${np}::ng_format "GETTOPIC" "DEFAULT" [list $topic]]
+			if {[info exists redirect(GETTOPIC)] && ![string equal $redirect(GETTOPIC) ""]} {
+				${np}::sndall GETTOPIC DEFAULT $msg
+			} else {
+				${np}::sndone $channel $msg
+			}
 		} else {
 			if {[${ns}::is_topicusers]} {
 				if {[IsTrue [${ns}::SetTopic $channel "$text"]]} {
@@ -863,6 +889,7 @@ namespace eval ::ngBot::plugin::Blow {
 		variable ns
 		variable np
 		variable keyx
+		variable blowkey
 		variable trustedUsers
 		variable allowUnencrypted
 		variable keyxAllowUnencrypted
@@ -878,27 +905,36 @@ namespace eval ::ngBot::plugin::Blow {
 			return 0;
 		}
 
-		if { [IsTrue $allowUnencrypted] || [string match ":+OK *" [string range $text [string first : $text] end]] } {
-			if {![${ns}::is_trustedusers]} {
-				if {[catch {set ftpUser [${ns}::GetFtpUser $nick]} error]} {
-					${ns}::Debug "Error while grabbing \$ftpuser by nick $nick, ftpUser: $ftpUser, error: $error"
-				}
-				if {[${ns}::GetInfo $ftpUser ftpGroup ftpFlags]} {
-					if {[${np}::rightscheck $trustedUsers $ftpUser $ftpGroup $ftpFlags]} { 
-						return 0
-					}
+		if {![${ns}::is_trustedusers]} {
+			set ftpUser ""
+			if {[catch {set ftpUser [${ns}::GetFtpUser $nick]} error] || [string equal $ftpUser ""]} {
+				${ns}::Debug "Error while grabbing \$ftpuser by nick $nick, error: $error"
+				return 1
+			}
+			if {[${ns}::GetInfo $ftpUser ftpGroup ftpFlags]} {
+				if {![${np}::rightscheck $trustedUsers $ftpUser $ftpGroup $ftpFlags]} {
 					${ns}::Debug "Rightscheck failed, user: $ftpUser, data: [lindex [split $text ":"] 1]"
 					return 1
 				}
+			} else {
 				${ns}::Debug "GetInfo failed, user: $ftpUser"
 				return 1
 			}
+		}
+
+		if { [IsTrue $allowUnencrypted] || [string match ":+OK *" [string range $text [string first : $text] end]] } {
+			return 0
 		} else {
 			# If we received an unencrypted private message and its target isn't a
 			# channel, evaluate it. The output commands will deal with the
 			# key exchange initiation and encryption.
 			if {[IsTrue $keyx] && [regexp -- {^[^&#]} $target] && [IsTrue $keyxAllowUnencrypted]} {
-				catch {unset blowkey($target)}
+				set lnick [string tolower $nick]
+				foreach k [array names blowkey] {
+					if {[string tolower $k] eq $lnick} {
+						unset blowkey($k)
+					}
+				}
 
 				return 0
 			}
@@ -936,6 +972,11 @@ namespace eval ::ngBot::plugin::Blow {
 					"GROUP" {set group [lindex $line 1]}
 				}
 			}
+			## SITE DELUSER adds flag 6 without clearing groups/other flags.
+			if {[string first "6" $flags] != -1} {
+				${ns}::Debug "Rejecting deleted user \"$ftpUser\" (flag 6)."
+				return 0
+			}
 			return 1
 		} else {
 			${ns}::Error "Unable to open user file for \"$ftpUser\" ($error)."
@@ -971,7 +1012,7 @@ namespace eval ::ngBot::plugin::Blow {
 			}
 		}
 
-		if {[IsTrue [${ns}::encryptThis $text]] && (![string equal $key ""] || [info exists blowinit($ltarget)])} {
+		if {[IsTrue [${ns}::encryptThis $text]]} {
 			if {![string equal $key ""] || [info exists blowinit($ltarget)]} {
 				## we have to encrypt this
 				set command [lindex $ltext 0]
@@ -986,8 +1027,8 @@ namespace eval ::ngBot::plugin::Blow {
 				if {[string length $message] > $maxLength} {
 					## start splitting
 					${ns}::breakLine $message lineArr
-					foreach {{} msg} [array get lineArr] {
-						${ns}::put_encrypted $target $type $command $msg $key $option
+					for {set i 0} {[info exists lineArr($i)]} {incr i} {
+						${ns}::put_encrypted $target $type $command $lineArr($i) $key $option
 					}
 				} else {
 					## message is short enough to fit on one line
@@ -1066,7 +1107,7 @@ namespace eval ::ngBot::plugin::Blow {
 		variable ${np}::msgtypes
 		variable ${np}::precommand
 
-		if {![${ns}::is_trustedusers] || ![${ns}::is_topicusers]} {
+		if {![${ns}::is_trustedusers] || ![${ns}::is_topicusers] || ![${ns}::is_keyxusers]} {
 			if {![namespace exists [namespace parent]::NickDb]} {
 				${ns}::Error "Unable to find NickDb plugin."
 				return -code -1

@@ -302,7 +302,110 @@ set inv_msg [lindex $::sent 0 1]
 check "INVITE passes through unencrypted while keyx is in flight" \
 	[expr {$inv_msg eq "INVITE Ivan #chan1"}] "sent=$::sent"
 
-# 15. deinit cleans up without errors
+# 15. allowUnencrypted=false blocks cleartext to unconfigured channel
+reset_state
+set ::ngBot::plugin::Blow::allowUnencrypted false
+set ::sent {}
+putserv "PRIVMSG #unconfigured :top secret"
+check "allowUnencrypted false blocks cleartext to unconfigured channel" \
+	[expr {[llength $::sent] == 0}] "sent=$::sent"
+set ::ngBot::plugin::Blow::allowUnencrypted true
+putserv "PRIVMSG #unconfigured :public ok"
+check "allowUnencrypted true allows cleartext to unconfigured channel" \
+	[expr {[lindex $::sent 0 1] eq "PRIVMSG #unconfigured :public ok"}] "sent=$::sent"
+set ::ngBot::plugin::Blow::allowUnencrypted false
+
+# 16. keyxUsers enforced independently of trustedUsers, deleted users (flag 6) rejected
+reset_state
+set ::ngBot::location(USERS) "[file dirname $mock_fish]/blow_users"
+file mkdir $::ngBot::location(USERS)
+foreach {u f g} {opuser 13 STAFF reguser 3 USERS deluser 136 STAFF} {
+	set fh [open "$::ngBot::location(USERS)/$u" w]
+	puts $fh "FLAGS $f\nGROUP $g 0"
+	close $fh
+}
+proc ::ngBot::plugin::Blow::GetFtpUser {nick} {
+	switch -- $nick {
+		OpNick  { return opuser }
+		RegNick { return reguser }
+		DelNick { return deluser }
+		default { return "" }
+	}
+}
+proc ::ngBot::rightscheck {rights user group flags} {
+	if {$rights eq "=STAFF"} { return [expr {$group eq "STAFF"}] }
+	if {$rights eq "1"} { return [expr {[string first "1" $flags] != -1}] }
+	return 0
+}
+set ::ngBot::plugin::Blow::trustedUsers ""
+set ::ngBot::plugin::Blow::keyxUsers "=STAFF"
+::ngBot::plugin::Blow::keyx_bind RegNick u@h * "DH1080_INIT $peer_pub CBC" SiteBot
+set reg_key [::ngBot::plugin::Blow::getKey RegNick]
+::ngBot::plugin::Blow::keyx_bind DelNick u@h * "DH1080_INIT $peer_pub CBC" SiteBot
+set del_key [::ngBot::plugin::Blow::getKey DelNick]
+::ngBot::plugin::Blow::keyx_bind OpNick u@h * "DH1080_INIT $peer_pub CBC" SiteBot
+set op_key [::ngBot::plugin::Blow::getKey OpNick]
+check "keyxUsers enforces rights when trustedUsers is empty and rejects flag 6" \
+	[expr {$reg_key eq "" && $del_key eq "" && [string match "cbc:*" $op_key]}] \
+	"reg={$reg_key} del={$del_key} op={$op_key}"
+# trustedUsers set with keyxUsers empty must not break keyx
+reset_state
+set ::ngBot::plugin::Blow::trustedUsers "1"
+set ::ngBot::plugin::Blow::keyxUsers ""
+::ngBot::plugin::Blow::keyx_bind RegNick u@h * "DH1080_INIT $peer_pub CBC" SiteBot
+check "trustedUsers set with empty keyxUsers still allows keyx" \
+	[expr {[string match "cbc:*" [::ngBot::plugin::Blow::getKey RegNick]]}]
+
+# 17. unencryptedIncomingHandler enforces trustedUsers on unencrypted PMs and clears sender blowkey
+reset_state
+set ::ngBot::plugin::Blow::trustedUsers "1"
+set ::ngBot::plugin::Blow::keyxUsers ""
+set ::ngBot::plugin::Blow::allowUnencrypted false
+set ::ngBot::plugin::Blow::keyxAllowUnencrypted true
+::ngBot::plugin::Blow::keyx_bind OpNick u@h * "DH1080_INIT $peer_pub CBC" SiteBot
+set rc_untrusted [::ngBot::plugin::Blow::unencryptedIncomingHandler "RegNick!u@h" PRIVMSG "SiteBot :!invite"]
+set rc_trusted   [::ngBot::plugin::Blow::unencryptedIncomingHandler "OpNick!u@h" PRIVMSG "SiteBot :!invite"]
+check "unencrypted PM rejects untrusted user and clears stale sender blowkey for trusted user" \
+	[expr {$rc_untrusted == 1 && $rc_trusted == 0 && [::ngBot::plugin::Blow::getKey OpNick] eq ""}] \
+	"untrusted=$rc_untrusted trusted=$rc_trusted key={[::ngBot::plugin::Blow::getKey OpNick]}"
+set ::ngBot::plugin::Blow::trustedUsers ""
+
+# 18. IrcTopic does not leak private channel topic to DEFAULT, GetTopic handles quotes/braces
+reset_state
+set ::ngBot::plugin::Blow::blowkey(#staff) "cbc:STAFFKEY"
+proc topic {chan} { return {+OK CIPHERTEXT} }
+set ::topic_one {}; set ::topic_all {}
+proc ::ngBot::sndone {t m} { lappend ::topic_one [list $t $m] }
+proc ::ngBot::sndall {e s m} { lappend ::topic_all [list $e $s $m] }
+proc ::ngBot::ng_format {e s l} { return [lindex $l 0] }
+::ngBot::plugin::Blow::IrcTopic OpNick u@h * #staff ""
+check "IrcTopic replies to invoking channel instead of leaking to DEFAULT" \
+	[expr {[lindex $::topic_one 0 0] eq "#staff" && [llength $::topic_all] == 0}] \
+	"one=$::topic_one all=$::topic_all"
+proc topic {chan} { return "unmatched \"quote and \{brace" }
+set rc_gt [catch {::ngBot::plugin::Blow::GetTopic #staff} gt_out]
+check "GetTopic handles unmatched quotes and braces without Tcl list error" \
+	[expr {$rc_gt == 0 && $gt_out eq "unmatched \"quote and \{brace"}] "rc=$rc_gt out=$gt_out"
+
+# 19. breakLine + put_bind split long messages cleanly in exact order
+reset_state
+set ::ngBot::plugin::Blow::blowkey(#long) "cbc:LONGKEY"
+set ::ngBot::plugin::Blow::maxLength 20
+set ::sent {}
+set longmsg "alpha beta gamma delta epsilon zeta eta theta iota"
+putserv "PRIVMSG #long :$longmsg"
+set reassembled {}
+foreach entry $::sent {
+	if {[regexp {ENC\(cbc:LONGKEY\):(.*)$} [lindex $entry 1] -> part]} {
+		lappend reassembled $part
+	}
+}
+check "breakLine splits long messages in order without duplication or truncation" \
+	[expr {[join $reassembled " "] eq $longmsg && [llength $reassembled] >= 3}] \
+	"got={[join $reassembled { | }]}"
+set ::ngBot::plugin::Blow::maxLength 305
+
+# 20. deinit cleans up without errors
 set rc_deinit [catch {::ngBot::plugin::Blow::deinit} err_deinit]
 check "Blow deinit cleans up cleanly" [expr {$rc_deinit == 0}] "err=$err_deinit"
 EOF
