@@ -427,8 +427,10 @@ namespace eval ::ngBot::plugin::psxc-IMDb {
                 variable psxc
 
                 # neutralise a word Tcl exec would read as a redirection/pipe
-                if {[regexp {^([<>|&]|\d*>)} $text]} { set text " $text" }
-                if {[catch {exec $psxc(FINDSCRIPT) $chan $text} psxcimdbfindlog] != 0} {
+                set argchan $chan
+                if {[regexp {^([<>|&]|\d*[<>])} $argchan]} { set argchan " $argchan" }
+                if {[regexp {^([<>|&]|\d*[<>])} $text]} { set text " $text" }
+                if {[catch {exec $psxc(FINDSCRIPT) $argchan $text} psxcimdbfindlog] != 0} {
                         ${ns}::Error $psxcimdbfindlog
                         putserv "PRIVMSG $chan :Error..."
                         return
@@ -446,9 +448,11 @@ namespace eval ::ngBot::plugin::psxc-IMDb {
                 set psxcexec $psxc(FINDSCRIPT)
                 if {![string equal $text ""]} {
                         # neutralise a word Tcl exec would read as a redirection/pipe
-                        if {[regexp {^([<>|&]|\d*>)} $text]} { set text " $text" }
-                        #set result [catch {exec $psxcexec $nick $text -p -l1} psxcimdbfindlog]
-                        set result [catch {exec $psxcexec $nick $text} psxcimdbfindlog]
+                        set argnick $nick
+                        if {[regexp {^([<>|&]|\d*[<>])} $argnick]} { set argnick " $argnick" }
+                        if {[regexp {^([<>|&]|\d*[<>])} $text]} { set text " $text" }
+                        #set result [catch {exec $psxcexec $argnick $text -p -l1} psxcimdbfindlog]
+                        set result [catch {exec $psxcexec $argnick $text} psxcimdbfindlog]
                 } else {
                         set result [catch {exec $psxcexec} psxcimdbfindlog]
                 }

@@ -224,14 +224,14 @@ if [ -z "$NUKE_LOGFILE" ] && [ -z "$NUKE_WARN_MSG" ]; then
 fi
 if [ ! -z "$NUKE_LOGFILE" ]; then
  if [ ! -e "$NUKE_LOGFILE" ]; then
-  touch $NUKE_LOGFILE || { 
+  touch "$NUKE_LOGFILE" || { 
    echo "config error. could not create $NUKE_LOGFILE."; exit 0;
   };
-  chmod 777 $NUKE_LOGFILE || {
+  chmod 600 "$NUKE_LOGFILE" || {
    echo "config error. could not chmod $NUKE_LOGFILE."; exit 0;
   };
  fi
- if [ ! -w $NUKE_LOGFILE ]; then
+ if [ ! -w "$NUKE_LOGFILE" ]; then
   echo "config error. unable to write to $NUKE_LOGFILE."; exit 0;
  fi
 fi
@@ -266,14 +266,14 @@ else
 
 # First, let's make sure the variables we use are non-empty.
  if [ -z "`echo "$IMDBSCORE" | tr '. ' '\n' | grep -v "^$" | head -n 1`" ]; then
-  if [ $NUKE_SAFEGUARD -ne 0 ]; then
+  if [ "$NUKE_SAFEGUARD" -eq 0 ]; then
    IMDBSCORE=0
   else
    IMDBSCORE=10
   fi
  fi
  if [ -z "`echo "$IMDBVOTES" | tr -cd '0-9'`" ]; then
-  if [ $NUKE_SAFEGUARD -ne 0 ]; then
+  if [ "$NUKE_SAFEGUARD" -eq 0 ]; then
    IMDBVOTES=0
   else
    IMDBVOTES=9999999
@@ -283,7 +283,7 @@ else
   IMDBNUMSCREENS=0
  fi
  if [ -z "`echo "$IMDBYEAR" | tr -cd '0-9'`" ]; then
-  if [ $NUKE_SAFEGUARD -ne 0 ]; then
+  if [ "$NUKE_SAFEGUARD" -eq 0 ]; then
    IMDBYEAR=0
   else
    exit 0
@@ -330,7 +330,7 @@ else
   if [ ! -z "$NUKE_SINGLE_GENRE" ]; then
    MYGENRESINGLE="`echo "$MYGENRES" | tr -cd 'a-z\-'`"
    for NUKE_GENRE in $NUKE_SINGLE_GENRE; do
-    if [ ! -z "`echo "$MYGENRESINGLE" | grep -e "$NUKE_GENRE"`" ]; then
+    if [ ! -z "`printf '%s\n' "$MYGENRESINGLE" | grep -F -x -- "$NUKE_GENRE"`" ]; then
      GEN_NUKE_REASON="`echo "$NUKE_GENRES_MSG" | sed "s|NUKEGENRE|$NUKE_GENRE|g"`"
     fi
    done
@@ -369,7 +369,7 @@ else
  if [ ! -z "$NO_NUKE_USER" ]; then
   USER_ID=`ls -lan "$GLROOT/$IMDBRELPATH" | grep -e "\ \.$" | awk '{print $3}'`
   USER_NAME="`cat "$GLROOT/etc/passwd" | tr -d ' ' | tr ':' ' ' | awk '{print $1,$3}' | grep -e "\ $USER_ID$" | awk '{print $1}'`"
-  if [ ! -z "`echo "$NO_NUKE_USER" | grep "$USER_NAME"`" ]; then
+  if [ -n "$USER_NAME" ] && [ ! -z "`printf '%s\n' "$NO_NUKE_USER" | grep -F -w -- "$USER_NAME"`" ]; then
    exit 0
   fi
  fi
@@ -379,7 +379,7 @@ else
  if [ ! -z "$NO_NUKE_GROUP" ]; then
   GROUP_ID=`ls -lan "$GLROOT/$IMDBRELPATH" | grep -e "\ \.$" | awk '{print $4}'`
   GROUP_NAME="`cat "$GLROOT/etc/group" | tr -d ' ' | sed "s|::|:vomit:|g" | tr ':' ' ' | awk '{print $1,$3}' | grep -e "\ $GROUP_ID$" | awk '{print $1}'`"
-  if [ ! -z "`echo "$NO_NUKE_GROUP" | grep "$GROUP_NAME"`" ]; then
+  if [ -n "$GROUP_NAME" ] && [ ! -z "`printf '%s\n' "$NO_NUKE_GROUP" | grep -F -w -- "$GROUP_NAME"`" ]; then
    exit 0
   fi
  fi
@@ -402,7 +402,7 @@ else
 
  if [ ! -z "$NO_NUKE_RELGROUP" ]; then
   RELGROUP="`echo "$IMDBDIRNAME" | tr '-' '\n' | grep -v "^$" | tail -n 1`"
-  if [ ! -z "`echo "$NO_NUKE_RELGROUP" | grep -e "$RELGROUP"`" ]; then
+  if [ -n "$RELGROUP" ] && [ ! -z "`printf '%s\n' "$NO_NUKE_RELGROUP" | grep -F -w -- "$RELGROUP"`" ]; then
    exit 0
   fi
  fi
@@ -441,7 +441,7 @@ if [ -z "$IMDBRELPATH" ]; then
    if [ -z "$CHECK_NUKE" ]; then
     exit 0
    fi
-   CHECK_NUKE_LOG="`cat "$NUKE_LOGFILE" | grep -v "$CHECK_NUKE" | grep -v "^$"`"
+   CHECK_NUKE_LOG="`cat "$NUKE_LOGFILE" | grep -F -x -v -- "$CHECK_NUKE" | grep -v "^$"`"
    CHECK_NUKE_DATE="`echo "$CHECK_NUKE" | cut -d '%' -f 1 | tr -cd '0-9'`"
    if [ -z "$CHECK_NUKE_DATE" ]; then
     echo "$CHECK_NUKE_LOG" >$NUKE_LOGFILE

@@ -39,8 +39,11 @@ case $(uname -s) in
     *[Dd][Aa][Rr][Ww][Ii][Nn]*) os=darwin ;;
     *[Nn][Ee][Tt][Bb][Ss][Dd]*) os=netbsd ;;
     *[fF][rR][eE][eE][bB][sS][dD]*)
-        bsdversion=`uname -r | tr -cd '0-9' | cut -b 1-2`
-        if [ $bsdversion -ge 52 ]; then
+        bsdrel=$(uname -r)
+        bsdmajor=$(printf '%s\n' "$bsdrel" | sed 's/[^0-9].*//')
+        bsdminor=$(printf '%s\n' "$bsdrel" | sed -n 's/^[0-9]*\.\([0-9]*\).*/\1/p')
+        : "${bsdmajor:=0}" "${bsdminor:=0}"
+        if [ "$bsdmajor" -gt 5 ] || { [ "$bsdmajor" -eq 5 ] && [ "$bsdminor" -ge 2 ]; }; then
            os=freebsd5
         else
            os=freebsd4

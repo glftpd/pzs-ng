@@ -259,17 +259,22 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
 # Make sure this script isn't already running.
 ##############################################
  LOCKDIR="${IMDBPID}.lock"
+ LOCKDIR_HELD=""
  if mkdir "$LOCKDIR" 2>/dev/null; then
+   LOCKDIR_HELD="$LOCKDIR"
    trap imdb_run_cleanup EXIT
  else
    IMDBPIDCONTENT="$(head -n2 "$IMDBPID" 2>/dev/null | tail -n1)"
-   if [[ -n "$IMDBPIDCONTENT" ]]; then
-     if [[ "$IMDBPIDCONTENT" -ne -1 ]] && [[ -z "$(ps ax | awk '{print $1}' | grep -e "^$IMDBPIDCONTENT$")" ]]; then
-       rmdir "$LOCKDIR" 2>/dev/null
-       mkdir "$LOCKDIR" 2>/dev/null && trap imdb_run_cleanup EXIT
+   if [[ -n "$IMDBPIDCONTENT" ]] && [[ "$IMDBPIDCONTENT" -ne -1 ]] && [[ -z "$(ps ax | awk '{print $1}' | grep -e "^$IMDBPIDCONTENT$")" ]]; then
+     rmdir "$LOCKDIR" 2>/dev/null
+     if mkdir "$LOCKDIR" 2>/dev/null; then
+       LOCKDIR_HELD="$LOCKDIR"
+       trap imdb_run_cleanup EXIT
      else
        exit 0
      fi
+   else
+     exit 0
    fi
  fi
  echo $$ > "$IMDBPID"
@@ -338,7 +343,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
 
  while [ ! -z "$(cat "$IMDBLOG")" ]; do
   IMDBLINE="$(grep -e "/" "$IMDBLOG" | head -n 1)"
-  grep -F -v "$IMDBLINE" "$IMDBLOG" > "$TMPFILE"
+  grep -F -x -v -- "$IMDBLINE" "$IMDBLOG" > "$TMPFILE"
   cat "$TMPFILE" > "$IMDBLOG"
   DOTIMDB="$DOTIMDB_DEFAULT"
   USEBOT="$USEBOT_DEFAULT"
@@ -981,7 +986,7 @@ if [ ! -z "$RUNCONTINOUS" ] || [ -z "$RECVDARGS" ]; then
 # clean up and make ready for next run.
 #######################################
 
-  grep -F -v "$IMDBLINE" "$IMDBLOG" > "$TMPFILE"
+  grep -F -x -v -- "$IMDBLINE" "$IMDBLOG" > "$TMPFILE"
   cat "$TMPFILE" > "$IMDBLOG"
   : > "$TMPFILE"
  done

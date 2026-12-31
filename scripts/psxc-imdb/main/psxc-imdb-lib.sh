@@ -323,7 +323,7 @@ imdb_dirdate_carrier() {
 # Remove the per-run mtime carrier dir and the queue lock on exit.
 imdb_run_cleanup() {
   [ -n "${IMDBMTIME_TMPDIR:-}" ] && rm -rf "$IMDBMTIME_TMPDIR"
-  [ -n "${LOCKDIR:-}" ] && rmdir "$LOCKDIR" 2>/dev/null
+  [ -n "${LOCKDIR_HELD:-}" ] && rmdir "$LOCKDIR_HELD" 2>/dev/null
   return 0
 }
 

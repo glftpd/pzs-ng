@@ -10,7 +10,7 @@ set dir(exempt) "/site/requests/* /site/private/*"
 set dir(ziponly) "/site/0day/*"
 set files(exempt) ""
 set files(delete) "*.diz"
-set files(unique) "{SFV *.\[ss\]\[fF\]\[vV\]}"
+set files(unique) "{SFV *.\[sS\]\[fF\]\[vV\]}"
 set files(chksfv) "*.\[rR\]\[aA\]\[rR\] *.\[mM\]\[pP\]3 *.\[rR0-9\]\[0-9\]\[0-9\]"
 set files(naming) "{4 *.\[zZ\]\[iI\]\[pP\]}"
 
@@ -36,7 +36,7 @@ proc echo {string} {
  global misc
   if {$misc(echo)} {puts $string}
 }
-proc findfiles {pattern} {return [glob -nocomplain -type f $pattern]}
+proc findfiles {dir pattern} {return [glob -nocomplain -directory $dir -type f -- $pattern]}
 
 set file [lindex $argv 0] ; set path [lindex $argv 1] ; set fullpath "$dir(glroot)$path"
 checkpath $fullpath
@@ -49,7 +49,7 @@ if {[info exists dir(exempt)]} {
 
 if {[info exists files(exempt)]} {
    foreach entry $files(exempt) {
-      if {[string match -nocase $entry $file]} {exit 2}
+      if {[string match -nocase $entry $file]} {exit 0}
    }
 }
 
@@ -70,7 +70,7 @@ if {[info exists files(unique)]} {
       if {[llength $entry] != 2} {continue}
       set type [lindex $entry 0] ; set pattern [lindex $entry 1]
       if {![string match -nocase $pattern $file]} {continue}
-      set matches [findfiles $fullpath/$pattern]
+      set matches [findfiles $fullpath $pattern]
       if {[llength $matches] == 0} {break}
       foreach entry $matches {
          if {[file size $entry] == 0} {file delete --force $entry ; break}
@@ -82,10 +82,10 @@ if {[info exists files(unique)]} {
 if {[info exists files(chksfv)]} {
    foreach entry $files(chksfv) {
       if {![string match -nocase $entry $file]} {continue}
-      set mainfile [findfiles $fullpath/*.\[ss\]\[fF\]\[vV\]]
+      set mainfile [findfiles $fullpath *.\[sS\]\[fF\]\[vV\]]
       if {[llength $mainfile] == 0} {echo "You must upload a sfv first!" ; exit 2}
       if {[llength $mainfile] != 1} {echo "Can't check the sfv since multiple files were found!" ; exit 0}
-      if {[checksfv $mainfile $file]} {exit 0}
+      if {[checksfv [lindex $mainfile 0] $file]} {exit 0}
       echo "File does not exist in sfv!" ; exit 2
    }
 }
@@ -95,7 +95,7 @@ if {[info exists files(naming)]} {
       if {[llength $entry] != 2} {continue}
       set chars [lindex $entry 0] ; set pattern [lindex $entry 1]
       if {![string match -nocase $pattern $file]} {continue}
-      set mainfile [file tail [lindex [findfiles $fullpath/$pattern] 0]]
+      set mainfile [file tail [lindex [findfiles $fullpath $pattern] 0]]
       if {$mainfile == ""} {exit 0}
       set x 0 ; set pattern ""
       while {$x < $chars} {
