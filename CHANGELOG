@@ -1,6 +1,13 @@
 PZS-NG CHANGELOG
 ----------------
 
+v1.2.2  --> 1.2.3 :
+		- Security & hardening: ng-chown realpath traversal fix, zip/diz symlink refusal, RAR4/RAR5 encrypted header detection, passchk/sitewho/cleanup/racestats/multimedia/mp3info/dizreader bounds & parser hardening, CodeQL fixes, compiler/linker hardening flags (--disable-hardening), dash-prefixed filename safety
+		- Sitebot & scripts: forged log event & command-injection fixes in ngBot/glftpd.tcl, AutoIRCFlag invite-based trust, block deleted users from !invite, DeluserBan/NickDb host bans, Blow.tcl CBC/Mircryption & keyx/cleartext/trustedUsers fixes, psxc-imdb/pre_check/TVMaze fixes, retired dead TVRage/GameFAQs plugins
+		- Reliability: atomic fcntl release lock with PID ownership, safe ng-undupe/ng-deldir locking, 64-bit size/duration formatting (>4 GiB), postdel/audiosort/subcomp/create_indexfile/memory-leak fixes
+		- Performance: cross-arch optional zlib-ng & 256 KiB CRC32 I/O, update_lock throttling, linear-time SFV/racedata I/O, zipscript-c/MP3/ZIP/SFV/tools/sitebot hot-path optimizations
+		- Platform, build & CI: updated config.guess/config.sub & libcopy.sh (ARM/aarch64/musl/FreeBSD 10+), POSIX /bin/sh configure/uninstall, --disable-* polarity, isolated FLAC_LIBS, --with-ssl=PATH fix, guarded make strip, full CI test matrix + CodeQL
+
 v1.2.1  --> 1.2.2 :
 		- Added support for zlib-ng to calculate crc32's faster
 
