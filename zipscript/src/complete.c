@@ -1,4 +1,5 @@
 #include <unistd.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <string.h>
 #include <stdio.h>
@@ -45,6 +46,8 @@ complete(GLOBAL *g, int completetype)
 	else if (message_file_name == DISABLED)
 		d_log("complete: No message file is written. 'message_file_name' not set.\n");
 	else {
+		const char *msg_target = message_file_name;
+		int msgfd;
 		d_log("complete: Writing %s file ...\n", message_file_name);
 #if message_store_in_mirror
 		if ((size_t)snprintf(message_mirror_name, sizeof(message_mirror_name), storage "/%s/%s", g->l.path, message_file_name) >= sizeof(message_mirror_name))
@@ -55,10 +58,15 @@ complete(GLOBAL *g, int completetype)
 				d_log("complete: Couldn't remove old %s before creating symlink: %s\n", message_file_name, strerror(errno));
 			if (symlink(message_mirror_name, message_file_name) != 0)
 				d_log("complete: Couldn't create symlink %s -> %s: %s\n", message_file_name, message_mirror_name, strerror(errno));
+			else
+				msg_target = message_mirror_name;
 		}
 #endif
-		if (!(msgfile = fopen(message_file_name, "w"))) {
-			d_log("complete: Couldn't fopen %s: %s\n", message_file_name, strerror(errno));
+		msgfd = open(msg_target, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0666);
+		if (msgfd == -1 || !(msgfile = fdopen(msgfd, "w"))) {
+			if (msgfd != -1)
+				close(msgfd);
+			d_log("complete: Couldn't open %s: %s\n", msg_target, strerror(errno));
 			remove_lock(&g->v);
 			exit(EXIT_FAILURE);
 		}

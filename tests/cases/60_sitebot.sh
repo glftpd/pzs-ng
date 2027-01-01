@@ -107,6 +107,8 @@ namespace eval ::ngBot {
 }
 
 source $blow_path
+set default_keyx $::ngBot::plugin::Blow::keyx
+set ::ngBot::plugin::Blow::keyx true
 set ::ngBot::plugin::Blow::blowso ""
 set ::ngBot::plugin::Blow::fishpy $mock_fish
 set ::ngBot::plugin::Blow::trustedUsers ""
@@ -139,6 +141,9 @@ proc reset_state {} {
 proc check {name cond {detail ""}} {
 	if {$cond} { puts "PASS $name" } else { puts "FAIL $name ($detail)" }
 }
+
+# 0. Legacy DH1080 key exchange is disabled by default
+check "Blow disables legacy DH1080 keyx by default" [expr {![::ngBot::plugin::Blow::IsTrue $default_keyx]}] "default_keyx=$default_keyx"
 
 # 1. Binds include both FiSH and Mircryption _cbc notices
 set has_mirc_init [expr {[lsearch -exact $::binds_reg [list notc "DH1080_INIT_cbc *" ::ngBot::plugin::Blow::keyx_bind]] != -1}]

@@ -71,8 +71,12 @@ namespace eval ::ngBot::plugin::Blow {
 	## Note: All keys are stored in memory and are forgotten on
 	##       rehash/reset/etc.
 	##
-	## Enable key exchange. (1/true or 0/false)
-	variable keyx true
+	## Enable legacy FiSH DH1080 key exchange. (1/true or 0/false)
+	## Disabled by default: FiSH DH1080 uses a fixed 1080-bit group that is weak
+	## against modern attacks. Prefer pre-shared cbc: keys via blowkey/mainChan,
+	## and enable keyx (ideally restricted via keyxUsers) only if you need
+	## compatibility with legacy FiSH clients.
+	variable keyx false
 	##
 	## Restrict which users are allowed to key exchange with the bot.
 	## (Set to "" to disable)

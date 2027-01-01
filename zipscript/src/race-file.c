@@ -850,7 +850,7 @@ copysfv(const char *source, const char *target, struct VARS *raceI)
 	int		tmpfd;
 	FILE		*tmpfp = NULL;
 
-	if ((tmpfd = open(".tmpsfv", O_CREAT | O_TRUNC | O_RDWR, 0644)) == -1)
+	if ((tmpfd = open(".tmpsfv", O_CREAT | O_TRUNC | O_RDWR | O_NOFOLLOW, 0644)) == -1)
 		d_log("copysfv: open(.tmpsfv): %s\n", strerror(errno));
 	else if ((tmpfp = fdopen(tmpfd, "w")) == NULL) {
 		d_log("copysfv: fdopen(.tmpsfv): %s\n", strerror(errno));

@@ -2257,7 +2257,7 @@ int make_sfv(char *reldir) {
 		d_log("make_sfv: Failed to open current dir: %s\n", strerror(errno));
 		return 1;
 	}
-	if ((fd = open("pzs-ng.sfv", O_WRONLY|O_CREAT|O_TRUNC, 0666)) == -1) {
+	if ((fd = open("pzs-ng.sfv", O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW, 0666)) == -1) {
 		d_log("make_sfv: Failed to create pzs-ng.sfv: %s\n", strerror(errno));
 		(void)closedir(dirp);
 		return 1;
