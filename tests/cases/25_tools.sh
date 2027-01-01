@@ -200,6 +200,103 @@ if [ -x "$TREE/sitewho/sitewho" ]; then
 	printf 'glrootpath = /12345678901234567\nheaderfile = /my_hdr\ndebug = 1\n' > "$swdir/sitewho.conf"
 	noasan "sitewho parses directive at file offset 32" "$swdir/sitewho" --raw
 	ok "grep -q 'DEBUG: header=\"/my_hdr\"' '$WORK/_out'" "sitewho preserved headerfile key at byte offset 32"
+
+	# sitewho --json without SHM (all users and single user)
+	printf 'glrootpath = %s\ngrp_path = /etc/group\nipc_key = 0x0000DEAD\nmaxusers = 25\n' "$swdir" > "$swdir/sitewho.conf"
+	noasan "sitewho --json runs clean without SHM" env ASAN_OPTIONS=detect_leaks=1 "$swdir/sitewho" --json
+	ok "python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d[\"users\"]==[] and d[\"totals\"][\"online\"]==0 and d[\"totals\"][\"max_users\"]==25' '$WORK/_out'" "sitewho --json emits valid empty JSON without SHM"
+	noasan "sitewho --json <user> runs clean without SHM" env ASAN_OPTIONS=detect_leaks=1 "$swdir/sitewho" --json nobody
+	ok "python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d[\"users\"]==[] and d[\"totals\"][\"online\"]==0' '$WORK/_out'" "sitewho --json <user> emits valid empty JSON without SHM"
+
+	# sitewho --json against a real populated SysV SHM segment (upload/download/idle/hidden + escaping)
+	mkdir -p "$swdir/etc" "$swdir/site/rel"
+	printf 'staff:x:100:\nusers:x:200:\n' > "$swdir/etc/group"
+	dd if=/dev/zero of="$swdir/site/rel/dl.bin" bs=1024 count=2048 2>/dev/null
+	cat > "$swdir/mkshm.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
+#include <sys/time.h>
+#include <unistd.h>
+#include "structonline.h"
+int main(int argc, char **argv) {
+	if (argc == 3 && !strcmp(argv[1], "rm"))
+		return shmctl(atoi(argv[2]), IPC_RMID, NULL) != 0;
+	key_t k = (key_t)strtol(argv[1], NULL, 16);
+	int id = shmget(k, 4 * sizeof(struct ONLINE), IPC_CREAT | IPC_EXCL | 0600);
+	if (id == -1) { perror("shmget"); return 1; }
+	struct ONLINE *u = shmat(id, NULL, 0);
+	if (u == (void *)-1) { perror("shmat"); shmctl(id, IPC_RMID, NULL); return 1; }
+	memset(u, 0, 4 * sizeof(struct ONLINE));
+	struct timeval now; gettimeofday(&now, NULL);
+	/* 0: uploader with quotes, backslash, control byte \002, valid UTF-8, and Latin-1 0xe9 */
+	u[0].procid = 1001; u[0].groupid = 100; u[0].login_time = now.tv_sec - 125;
+	u[0].tstart.tv_sec = now.tv_sec - 10; u[0].tstart.tv_usec = now.tv_usec;
+	u[0].bytes_xfer = 10485760ULL;
+	strcpy(u[0].username, "alice");
+	strcpy(u[0].tagline, "say \"hi\" \\ \002bold\002 caf\xc3\xa9 \xe9");
+	strcpy(u[0].status, "STOR r00\"file.rar");
+	strcpy(u[0].currentdir, "/site/rel");
+	/* 1: downloader (50% of 2 MiB file) */
+	u[1].procid = 1002; u[1].groupid = 200; u[1].login_time = now.tv_sec - 60;
+	u[1].tstart.tv_sec = now.tv_sec - 5; u[1].tstart.tv_usec = now.tv_usec;
+	u[1].bytes_xfer = 1048576ULL;
+	strcpy(u[1].username, "bob");
+	strcpy(u[1].tagline, "leecher");
+	strcpy(u[1].status, "RETR dl.bin");
+	strcpy(u[1].currentdir, "/site/rel/dl.bin");
+	/* 2: idler */
+	u[2].procid = 1003; u[2].groupid = 200; u[2].login_time = now.tv_sec - 400;
+	u[2].tstart.tv_sec = now.tv_sec - 120; u[2].tstart.tv_usec = now.tv_usec;
+	strcpy(u[2].username, "carol");
+	strcpy(u[2].tagline, "away");
+	strcpy(u[2].status, "NOOP");
+	strcpy(u[2].currentdir, "/site");
+	/* 3: hidden user */
+	u[3].procid = 1004; u[3].groupid = 100; u[3].login_time = now.tv_sec - 50;
+	u[3].tstart.tv_sec = now.tv_sec - 5; u[3].tstart.tv_usec = now.tv_usec;
+	strcpy(u[3].username, "ghost");
+	strcpy(u[3].tagline, "hidden");
+	strcpy(u[3].status, "LIST");
+	strcpy(u[3].currentdir, "/site");
+	shmdt(u);
+	printf("%d\n", id);
+	return 0;
+}
+EOF
+	if ( cd "$TREE/sitewho" && F=$(sed -n 's/^CFLAGS=//p' Makefile) && \
+	     ${CC:-gcc} $F -Wno-error -I. "$swdir/mkshm.c" -o "$swdir/mkshm" ) >"$swdir/mkshm.log" 2>&1; then
+		ipckey=$(printf '0x%08x' $((0x5a000000 + ($$ % 0xffff))))
+		shmid=$("$swdir/mkshm" "$ipckey" 2>"$swdir/mkshm.err") || shmid=""
+		if [ -n "$shmid" ]; then
+			printf 'glrootpath = %s\ngrp_path = /etc/group\nipc_key = %s\nhiddenusers = ghost\ncount_hidden = false\nidle_barrier = 30\nmaxusers = 20\n' "$swdir" "$ipckey" > "$swdir/sitewho.conf"
+			cat > "$swdir/check_json.py" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(d["users"]) == 3, d["users"]
+u0, u1, u2 = d["users"]
+assert u0["username"] == "alice" and u0["group"] == "staff" and u0["state"] == "upload", u0
+assert u0["tagline"] == 'say "hi" \\ \x02bold\x02 caf\u00e9 \u00e9', repr(u0["tagline"])
+assert u0["filename"] == 'r00"file.rar' and u0["bytes_xfer"] == 10485760 and u0["percent"] is None and u0["speed_kbps"] > 0, u0
+assert u1["username"] == "bob" and u1["group"] == "users" and u1["state"] == "download", u1
+assert 49.0 <= u1["percent"] <= 51.0 and u1["filename"] == "dl.bin", u1
+assert u2["username"] == "carol" and u2["state"] == "idle" and u2["idle_seconds"] >= 115 and u2["percent"] is None, u2
+t = d["totals"]
+assert t["uploads"] == 1 and t["downloads"] == 1 and t["transfers"] == 2 and t["idlers"] == 1 and t["browsers"] == 0 and t["online"] == 3, t
+PY
+			noasan "sitewho --json reads live SHM with LSan" env ASAN_OPTIONS=detect_leaks=1 "$swdir/sitewho" --json
+			ok "python3 '$swdir/check_json.py' '$WORK/_out'" "sitewho --json outputs valid RFC 8259 JSON with escaping, states, percent, and hidden filtering"
+			noasan "sitewho --json alice filters single user with LSan" env ASAN_OPTIONS=detect_leaks=1 "$swdir/sitewho" --json alice
+			ok "python3 -c 'import json,sys; d=json.load(open(sys.argv[1], encoding=\"utf-8\")); assert len(d[\"users\"])==1 and d[\"users\"][0][\"username\"]==\"alice\" and d[\"totals\"][\"online\"]==1' '$WORK/_out'" "sitewho --json <user> returns only matching user"
+			"$swdir/mkshm" rm "$shmid" 2>/dev/null || true
+		else
+			skip "shmget unavailable in this environment ($(cat "$swdir/mkshm.err" 2>/dev/null))"
+		fi
+	else
+		_no "build sitewho SHM test helper" "$(grep -m1 -E 'error|undefined' "$swdir/mkshm.log")"
+	fi
 	rm -rf "$swdir"
 fi
 

@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <ctype.h>
+#include <math.h>
 
 #include "structonline.h"
 #include "sitewho.h"
@@ -47,6 +48,69 @@ int		totusers = 0;
 #else
 	static int	glversion = 20264;
 #endif
+
+static double
+json_finite(double v)
+{
+	return isfinite(v) ? v : 0.0;
+}
+
+static void
+json_print_str(const char *s)
+{
+	const unsigned char *p = (const unsigned char *)(s ? s : "");
+
+	putchar('"');
+	while (*p) {
+		unsigned char c = *p;
+		switch (c) {
+		case '"':  fputs("\\\"", stdout); p++; break;
+		case '\\': fputs("\\\\", stdout); p++; break;
+		case '\b': fputs("\\b", stdout);  p++; break;
+		case '\f': fputs("\\f", stdout);  p++; break;
+		case '\n': fputs("\\n", stdout);  p++; break;
+		case '\r': fputs("\\r", stdout);  p++; break;
+		case '\t': fputs("\\t", stdout);  p++; break;
+		default:
+			if (c < 0x20 || c == 0x7f) {
+				printf("\\u%04x", (unsigned int)c);
+				p++;
+			} else if (c < 0x80) {
+				putchar((int)c);
+				p++;
+			} else if ((c & 0xe0) == 0xc0 && c >= 0xc2 &&
+				   (p[1] & 0xc0) == 0x80) {
+				putchar((int)p[0]);
+				putchar((int)p[1]);
+				p += 2;
+			} else if ((c & 0xf0) == 0xe0 &&
+				   (p[1] & 0xc0) == 0x80 && (p[2] & 0xc0) == 0x80 &&
+				   !(c == 0xe0 && p[1] < 0xa0) &&
+				   !(c == 0xed && p[1] >= 0xa0)) {
+				putchar((int)p[0]);
+				putchar((int)p[1]);
+				putchar((int)p[2]);
+				p += 3;
+			} else if ((c & 0xf8) == 0xf0 && c <= 0xf4 &&
+				   (p[1] & 0xc0) == 0x80 && (p[2] & 0xc0) == 0x80 &&
+				   (p[3] & 0xc0) == 0x80 &&
+				   !(c == 0xf0 && p[1] < 0x90) &&
+				   !(c == 0xf4 && p[1] >= 0x90)) {
+				putchar((int)p[0]);
+				putchar((int)p[1]);
+				putchar((int)p[2]);
+				putchar((int)p[3]);
+				p += 4;
+			} else {
+				/* Non-UTF-8 byte: preserve losslessly as \u00xx */
+				printf("\\u%04x", (unsigned int)c);
+				p++;
+			}
+			break;
+		}
+	}
+	putchar('"');
+}
 
 /* CORE CODE */
 int 
@@ -89,7 +153,7 @@ main(int argc, char **argv)
 
 	gnum = buffer_groups(glgroup, 0);
 
-	if (argc > 1 && strlen(argv[1]) == 5) {
+	if (argc > 1) {
 		if (!strcasecmp(argv[1], "--raw")) {
 			user_idx = 2;
 			raw_output = 1;
@@ -99,11 +163,17 @@ main(int argc, char **argv)
 		} else if (!strcasecmp(argv[1], "--nbw")) {
 			user_idx = 2;
 			raw_output = 3;
+		} else if (!strcasecmp(argv[1], "--json")) {
+			user_idx = 2;
+			raw_output = 4;
 		}
 	}
 	if ((shmid = shmget((key_t) strtoll(ipckey, NULL, 16), 0, 0)) == -1) {
 		char *target_user = (user_idx < argc) ? argv[user_idx] : NULL;
-		if (!target_user || raw_output == 3) {
+		if (raw_output == 4) {
+			fputs("{\"users\":[],", stdout);
+			showtotals(raw_output);
+		} else if (!target_user || raw_output == 3) {
 			if (!raw_output && strlen(header))
 				show(header);
 			showtotals(raw_output);
@@ -118,7 +188,9 @@ main(int argc, char **argv)
 		goto cleanup;
 	}
 	if ((user = (struct ONLINE *)shmat(shmid, NULL, SHM_RDONLY)) == (struct ONLINE *)-1) {
-		if (!raw_output)
+		if (raw_output == 4)
+			fputs("{\"error\":\"SHMAT failed\"}\n", stdout);
+		else if (!raw_output)
 			printf("Error!: (SHMAT) failed...");
 		else
 			printf("\"ERROR\" \"SHMAT Failed.\"\n");
@@ -126,7 +198,10 @@ main(int argc, char **argv)
 	}
 
 	if (shmctl(shmid, IPC_STAT, &ipcbuf) == -1) {
-		perror("shmctl");
+		if (raw_output == 4)
+			fputs("{\"error\":\"shmctl failed\"}\n", stdout);
+		else
+			perror("shmctl");
 		exit(EXIT_FAILURE);
 	}
 
@@ -138,9 +213,14 @@ main(int argc, char **argv)
 		int mode = target_user ? 1 : 0;
 
 		totusers = (ipcbuf.shm_segsz / sizeof(struct ONLINE));
+		if (raw_output == 4)
+			fputs("{\"users\":[", stdout);
 		showusers((totusers > maxusers ? maxusers : totusers), mode, target_user, raw_output);
 
-		if (!target_user || raw_output == 3) {
+		if (raw_output == 4) {
+			fputs("],", stdout);
+			showtotals(raw_output);
+		} else if (!target_user || raw_output == 3) {
 			showtotals(raw_output);
 			if (!raw_output && strlen(footer))
 				show(footer);
@@ -159,6 +239,8 @@ main(int argc, char **argv)
 		}
 	}
 cleanup:
+	if (user && user != (struct ONLINE *)-1)
+		shmdt(user);
 	buffer_groups(glgroup, gnum);
 	if (footer != def_footer)
 		free(footer);
@@ -333,6 +415,7 @@ showusers(int n, int mode, char *ucomp, char raw)
 	unsigned	hours;
 	unsigned char	minutes;
 	unsigned	seconds;
+	int		json_emitted = 0;
 
 	gettimeofday(&tstop, (struct timezone *)0);
 
@@ -376,6 +459,11 @@ showusers(int n, int mode, char *ucomp, char raw)
 		}
 		filename = filename_buf;
 		filename[0] = '\0';
+		const char *jstate = "idle";
+		double jspeed = 0.0;
+		unsigned long long jbytes = 0;
+		unsigned int idle_sec = 0;
+		unsigned int online_sec = 0;
 
 		if ((!strncasecmp(u.status, "STOR ", 5) ||
 		     !strncasecmp(u.status, "APPE ", 5)) &&
@@ -383,6 +471,9 @@ showusers(int n, int mode, char *ucomp, char raw)
 			double elapsed = (tstop.tv_sec - u.tstart.tv_sec) * 1. +
 					 (tstop.tv_usec - u.tstart.tv_usec) / 1000000.;
 			speed = (elapsed > 0.0) ? (u.bytes_xfer / 1024. / elapsed) : 0.0;
+			jstate = "upload";
+			jspeed = speed;
+			jbytes = (unsigned long long)u.bytes_xfer;
 
 			if (debug) {
 				printf("DEBUG SPEED INFO: username   = %s\nDEBUG SPEED INFO: time spent = %.2f seconds\nDEBUG SPEED INFO: transfered = %.0f KB\nDEBUG SPEED INFO: speed      = %.2f KB/s\n", u.username, elapsed, (double)(u.bytes_xfer / 1024.), speed);
@@ -452,6 +543,9 @@ showusers(int n, int mode, char *ucomp, char raw)
 					bar[m] = 'x';
 			}
 			speed = (elapsed > 0.0) ? (u.bytes_xfer / 1024. / elapsed) : 0.0;
+			jstate = "download";
+			jspeed = speed;
+			jbytes = (unsigned long long)u.bytes_xfer;
 
 			if (debug) {
 				printf("DEBUG SPEED INFO: username   = %s\nDEBUG SPEED INFO: time spent = %.2f seconds\nDEBUG SPEED INFO: transfered = %.0f KB\nDEBUG SPEED INFO: speed      = %.2f KB/s\n", u.username, elapsed, (double)(u.bytes_xfer / 1024.), speed);
@@ -489,8 +583,10 @@ showusers(int n, int mode, char *ucomp, char raw)
 			seconds %= 3600;
 			minutes = (unsigned char)(seconds / 60);
 			seconds %= 60;
+			idle_sec = (hours * 3600) + (minutes * 60) + seconds;
+			jstate = ((int)idle_sec > idle_barrier) ? "idle" : "browse";
 			if ((!noshow && !mask && !(maskchar == '*')) || chidden) {
-				if ((int)(hours * 3600 + minutes * 60 + seconds) > idle_barrier)
+				if ((int)idle_sec > idle_barrier)
 					idlers++;
 				else
 					browsers++;
@@ -504,14 +600,48 @@ showusers(int n, int mode, char *ucomp, char raw)
 		}
 
 		hours = minutes = 0;
-		seconds = (tstop.tv_sec > u.login_time) ? (unsigned)(tstop.tv_sec - u.login_time) : 0;
+		online_sec = (tstop.tv_sec > u.login_time) ? (unsigned)(tstop.tv_sec - u.login_time) : 0;
+		seconds = online_sec;
 		hours = seconds / 3600;
 		seconds %= 3600;
 		minutes = (unsigned char)(seconds / 60);
 		seconds %= 60;
 		snprintf(online, sizeof(online), "%02d:%02d:%02d", hours, minutes, seconds);
 
-		if (mode == 0 && raw != 3 ) {
+		if (raw == 4) {
+			if (mode == 0 || (ucomp && !strcmp(ucomp, u.username))) {
+				if (showall || (!noshow && !mask && !(maskchar == '*'))) {
+					if (json_emitted++)
+						putchar(',');
+					fputs("{\"username\":", stdout);
+					json_print_str(u.username);
+					fputs(",\"group\":", stdout);
+					json_print_str(get_g_name(u.groupid));
+					fputs(",\"tagline\":", stdout);
+					json_print_str(u.tagline);
+					printf(",\"pid\":%lld,\"masked\":%s,\"state\":",
+					       (long long)u.procid,
+					       (maskchar == '*') ? "true" : "false");
+					json_print_str(jstate);
+					printf(",\"speed_kbps\":%.1f,\"idle_seconds\":%u,\"online_seconds\":%u,\"online\":",
+					       json_finite(jspeed), idle_sec, online_sec);
+					json_print_str(online);
+					printf(",\"bytes_xfer\":%llu,\"mb_xfered\":%.1f,\"percent\":",
+					       jbytes, json_finite((double)jbytes / (1024.0 * 1024.0)));
+					if (!strcmp(jstate, "download"))
+						printf("%.1f", json_finite(pct));
+					else
+						fputs("null", stdout);
+					fputs(",\"filename\":", stdout);
+					json_print_str(filename);
+					fputs(",\"currentdir\":", stdout);
+					json_print_str(u.currentdir);
+					putchar('}');
+				}
+				if ((!noshow && !mask && !(maskchar == '*')) || chidden)
+					onlineusers++;
+			}
+		} else if (mode == 0 && raw != 3 ) {
 			if (!raw && (showall || (!noshow && !mask && !(maskchar == '*')))) {
 				if (mb_xfered)
 					printf("|%1c%-16.16s/%-10.10s | %-15s | XFER: %13.1fMB |\n", maskchar, u.username, get_g_name(u.groupid), status, mb_xfered);
@@ -814,6 +944,12 @@ showtotals(char raw)
 		 */
 	} else if (raw == 3) {
 		printf("%i %.1f %i %.1f %i %.1f %i %i %i %i\n", uploads, total_up_speed, downloads, total_dn_speed, uploads + downloads, total_up_speed + total_dn_speed, browsers, idlers, onlineusers, maxusers);
+	} else if (raw == 4) {
+		printf("\"totals\":{\"uploads\":%i,\"upload_speed_kbps\":%.1f,\"downloads\":%i,\"download_speed_kbps\":%.1f,\"transfers\":%i,\"total_speed_kbps\":%.1f,\"browsers\":%i,\"idlers\":%i,\"online\":%i,\"max_users\":%i}}\n",
+		       uploads, json_finite(total_up_speed),
+		       downloads, json_finite(total_dn_speed),
+		       uploads + downloads, json_finite(total_up_speed + total_dn_speed),
+		       browsers, idlers, onlineusers, maxusers);
 	}
 }
 
