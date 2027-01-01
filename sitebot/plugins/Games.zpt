@@ -1,0 +1,9 @@
+##############################################################################
+#                                                                            #
+#  Games.zpt  -  Games: Steam/RAWG Game Info Pzs-ng Plug-in (Default Theme)  #
+#                                                                            #
+##############################################################################
+
+announce.GAMES     = "[%b{game-info}][%section] %b{%games_title} (%games_genres) :: %games_platforms :: Released: %b{%games_released} :: Metacritic: %b{%games_metacritic}\n[%b{game-info}][%section] Dev: %games_developers :: Pub: %games_publishers :: URL: %games_url"
+announce.GAMES-PRE = "[%b{game-info}][%section] %b{%games_title} (%games_genres) :: %games_platforms :: Released: %b{%games_released} :: Metacritic: %b{%games_metacritic}\n[%b{game-info}][%section] Dev: %games_developers :: Pub: %games_publishers :: URL: %games_url"
+announce.GAMES-MSG = "[%b{game-info}] %b{%games_title} (%games_genres) :: %games_platforms :: Released: %b{%games_released} :: Metacritic: %b{%games_metacritic} :: Price: %b{%games_price}\n[%b{game-info}] %games_description\n[%b{game-info}] URL: %games_url"

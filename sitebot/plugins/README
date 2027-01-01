@@ -60,3 +60,6 @@ DeluserBan.tcl  - Automatically kick and ban users from your channel
 PreTime.tcl     - Announces the pre time of a release on NEWDIR.
 
 TVMaze.tcl      - Announces TV episode info from TVMaze.com on NEWDIR and PRE.
+
+Games.tcl       - Announces game info from Steam Store API (no key required)
+                  and/or RAWG.io (optional API key) on NEWDIR, PRE, and !game.
