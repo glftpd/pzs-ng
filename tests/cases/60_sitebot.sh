@@ -143,7 +143,7 @@ proc check {name cond {detail ""}} {
 }
 
 # 0. Legacy DH1080 key exchange is disabled by default
-check "Blow disables legacy DH1080 keyx by default" [expr {![::ngBot::plugin::Blow::IsTrue $default_keyx]}] "default_keyx=$default_keyx"
+check "Blow disables legacy DH1080 keyx by default" [expr {[string is false -strict $default_keyx]}] "default_keyx=$default_keyx"
 
 # 1. Binds include both FiSH and Mircryption _cbc notices
 set has_mirc_init [expr {[lsearch -exact $::binds_reg [list notc "DH1080_INIT_cbc *" ::ngBot::plugin::Blow::keyx_bind]] != -1}]
