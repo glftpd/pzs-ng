@@ -432,15 +432,6 @@ namespace eval ::ngBot::plugin::Games {
 		set s [string trim $raw]
 		set platform ""
 
-		# Auto-detect scene release names even when called from !game (e.g.
-		# "Noble.Fates.Update.v1.0.4.9-GROUP" or "Hades-CODEX") while leaving
-		# normal hyphenated titles ("Half-Life", "Spider-Man 2") intact.
-		set cleanScene [string is true -strict $stripGroup]
-		if {!$cleanScene && [string first " " $s] == -1 &&
-		    ([regexp -- {[\._]} $s] || [regexp -- {-[A-Z0-9_]{2,}$} $s])} {
-			set cleanScene 1
-		}
-
 		# Detect console/OS platform hints before stripping tags
 		if {[regexp -nocase -- {(?:^|[\._\-\s])(PS5)(?:$|[\._\-\s])} $s]} {
 			set platform "ps5"
@@ -456,82 +447,193 @@ namespace eval ::ngBot::plugin::Games {
 			set platform "xbox360"
 		}
 
+		# Determine whether to apply full scene release stripping:
+		# - true: always (NEWDIR / PRE)
+		# - auto: when input looks like a scene release (!game trigger), while
+		#         preserving normal hyphenated game titles like Spider-Man or X-COM
+		set isScene 0
+		if {$stripGroup eq "auto"} {
+			if {![regexp -- {\s} $s]} {
+				if {[string first "." $s] != -1 || [string first "_" $s] != -1} {
+					set isScene 1
+				} elseif {[regexp -- {^.{3,}-(?=[A-Z0-9_]{2,}$)[A-Z0-9_]*[A-Z][A-Z0-9_]*$} $s]} {
+					set isScene 1
+				}
+			}
+		} elseif {[string is true -strict $stripGroup]} {
+			set isScene 1
+		}
+
 		# Strip trailing scene group suffix (-GROUP) on release names
-		if {$cleanScene} {
+		if {$isScene} {
 			regsub -- {-[A-Za-z0-9_]+$} $s "" s
 		}
 
 		# Replace dots and underscores with spaces
 		regsub -all -- {[\._]+} $s " " s
 
-		# Trim release tags (version, update, multi-lang, platform, repack, etc.)
-		# and anything trailing them on scene release names.
-		# Note: in Tcl regexes, \y is word boundary (not \b, which is backspace).
-		if {$cleanScene} {
-			regsub -nocase -- {\s+(?:v\d+(?:\s+\d+)*[a-z]?|Build|Update|Hotfix|Crackfix|CrackOnly|Fix|DLC|Unlocker|Trainer|Patch|PROPER|REPACK|INTERNAL|READNFO|DIRFIX|NFOFIX|MULTI\d*|INCL|PS5|PS4|PS3|NSW|SWITCH|NSP|XCI|PKG|XBSX|XSX|XBOXONE|XONE|XB1|XBOX360|X360|XBOX|PC|ISO|GOG|LINUX|MACOS|OSX|RIP|DVD\d?|CD\d?|GERMAN|FRENCH|SPANISH|ITALIAN|POLISH|RUSSIAN|JAPANESE|CHINESE|KOREAN)(?:\s|$).*$} $s "" s
+		# Trim release tags on scene release names.
+		if {$isScene} {
+			# Unambiguous tags: cut the tag and everything after it.
+			regsub -nocase -- {\s+(?:v\d+[a-z0-9]*(?:\s+\d+[a-z0-9]*)*|Update|Build\s+\d+|Hotfix|Crackfix|DLC|Unlocker|Plus\s+\d+\s+Trainer|Bonus\s+Content|PROPER|REPACK|READNFO|DIRFIX|NFOFIX|MULTI\d*|INCL|STEAMRIP|CRACKONLY|P2P|EARLY\s+ACCESS|WIN64|WIN32|X64|X86|PS[2-5]|NSW|XBSX|XSX|XBOXONE|XONE|XB1|XBOX360|X360|XBOX|GOG)(?:\s|$).*$} $s "" s
+			# Words that also occur inside real titles (Lets Build a Zoo, Learn
+			# Japanese To Survive, Nintendo Switch Sports): cut only at the end.
+			while {[regsub -nocase -- {\s+(?:Build|Fix|Patch|INTERNAL|PC|(?:Nintendo\s+)?SWITCH|ISO|LINUX|MACOS|OSX|RIP|DVD\d?|CD\d?|GERMAN|FRENCH|SPANISH|ITALIAN|POLISH|RUSSIAN|JAPANESE|CHINESE|KOREAN)$} $s "" s]} {}
+			# The stores list these editions as add-ons of the base game
+			regsub -nocase -- {\s+(?:Digital\s+)?(?:Deluxe|Premium|Collectors)\s+Edition$} $s "" s
+		} elseif {$stripGroup eq "auto"} {
+			# Even for space-separated !game queries, strip unmistakable trailing release tags
+			regsub -nocase -- {\s+(?:v\d+(?:\s+\d+)+|Update(?:\s+v?\d.*)?|Build\s+\d+|Hotfix|Crackfix|PROPER|REPACK|READNFO|DIRFIX|NFOFIX|MULTI\d*)(?:\s|$).*$} $s "" s
 		}
 
 		regsub -all -- {\s+} [string trim $s] " " s
 		return [list $s $platform]
 	}
 
-	proc _NormWords {s} {
+	proc NormalizeTitle {s} {
 		set s [string tolower $s]
+		# Fold common Latin diacritics so e.g. "Ragnarök" matches "Ragnarok"
+		set s [string map {
+			"\u00e0" "a" "\u00e1" "a" "\u00e2" "a" "\u00e3" "a" "\u00e4" "a" "\u00e5" "a"
+			"\u00e7" "c" "\u00e8" "e" "\u00e9" "e" "\u00ea" "e" "\u00eb" "e"
+			"\u00ec" "i" "\u00ed" "i" "\u00ee" "i" "\u00ef" "i"
+			"\u00f1" "n" "\u00f2" "o" "\u00f3" "o" "\u00f4" "o" "\u00f5" "o" "\u00f6" "o" "\u014d" "o"
+			"\u00f9" "u" "\u00fa" "u" "\u00fb" "u" "\u00fc" "u" "\u00fd" "y" "\u00ff" "y"
+			"'" "" "\u2019" ""
+		} $s]
 		regsub -all -- {[^a-z0-9]+} $s " " s
+		# Compare sequel numerals by value (Civilization VII == Civilization 7)
+		set roman {ii 2 iii 3 iv 4 v 5 vi 6 vii 7 viii 8 ix 9 xi 11 xii 12 xiii 13 xiv 14 xv 15 xvi 16}
 		set out [list]
 		foreach w [split [string trim $s] " "] {
-			if {$w ne ""} { lappend out $w }
+			if {[dict exists $roman $w]} { set w [dict get $roman $w] }
+			lappend out $w
 		}
-		return $out
+		return [join $out " "]
 	}
 
-	proc PickBestResult {query items} {
+	# Return the search result that best matches $query, or "" when none is close
+	# enough. Announcing nothing is better than announcing the wrong game.
+	proc PickBestMatch {query items nameKey} {
 		variable ns
-		set qwords [${ns}::_NormWords $query]
-		set qnorm [join $qwords " "]
+		set qnorm [${ns}::NormalizeTitle $query]
 		if {$qnorm eq ""} {
-			return [lindex $items 0]
+			return ""
 		}
-		set qlen [llength $qwords]
+
+		set stopWords {the of a an and in on to for at by with edition deluxe ultimate complete definitive premium gold goty}
+		set qwords [list]
+		set qsig [list]
+		foreach w [split $qnorm " "] {
+			if {$w eq ""} { continue }
+			lappend qwords $w
+			if {[lsearch -exact $stopWords $w] == -1} {
+				lappend qsig $w
+			}
+		}
+		if {[llength $qsig] == 0} {
+			set qsig $qwords
+		}
+		# More than half of the significant words have to match
+		set minMatch [expr {[llength $qsig] / 2 + 1}]
+		set qcompact [string map {" " ""} $qnorm]
+		# Store entries that are not the game itself, unless asked for by name
+		set addonWords {soundtrack ost artbook costume skin editor dlc demo}
+
 		set best ""
-		set bestScore -1
+		set bestScore 0
+		set idx 0
 		foreach it $items {
-			set name [${ns}::DictGet $it name]
-			set nwords [${ns}::_NormWords $name]
-			set nnorm [join $nwords " "]
-			if {$nnorm eq ""} { continue }
-			if {$nnorm eq $qnorm} {
-				return $it
-			}
-			set matched 0
-			foreach qw $qwords {
-				if {[lsearch -exact $nwords $qw] != -1} {
-					incr matched
-				}
-			}
-			# Require at least half of query tokens to match (reject unrelated fuzzy hits)
-			if {$matched == 0 || ($matched * 2) < $qlen} {
+			set cname [${ns}::DictGet $it $nameKey]
+			set cnorm [${ns}::NormalizeTitle $cname]
+			if {$cnorm eq ""} {
+				incr idx
 				continue
 			}
-			set extra [expr {abs([llength $nwords] - $matched)}]
-			set score [expr {$matched * 100 - $extra * 5}]
-			if {[string first $qnorm $nnorm] == 0} {
-				incr score 50
+
+			set score 0
+			set addon 0
+			foreach w $addonWords {
+				if {[lsearch -exact [split $cnorm " "] $w] != -1 && [lsearch -exact $qwords $w] == -1} {
+					set addon 1
+				}
 			}
+			if {$cnorm eq $qnorm} {
+				return $it
+			} elseif {$addon} {
+				incr idx
+				continue
+			} elseif {[string first "$qnorm " "$cnorm "] == 0} {
+				set diff [expr {[string length $cnorm] - [string length $qnorm]}]
+				if {$diff > 2000} { set diff 2000 }
+				set score [expr {5000 - $diff - $idx * 5}]
+			} elseif {[string first " $qnorm " " $cnorm "] != -1} {
+				set diff [expr {[string length $cnorm] - [string length $qnorm]}]
+				if {$diff > 1500} { set diff 1500 }
+				set score [expr {3000 - $diff - $idx * 10}]
+			} elseif {[string length $qcompact] >= 7 && [string first $qcompact [string map {" " ""} $cnorm]] == 0} {
+				# Same title, different word breaks (STALKER 2 / S.T.A.L.K.E.R. 2)
+				set score [expr {2000 - $idx * 10}]
+			} else {
+				set cwords [split $cnorm " "]
+				set matched 0
+				# The leading word and any sequel number/year are mandatory
+				set close [expr {[lsearch -exact $cwords [lindex $qsig 0]] != -1}]
+				foreach w $qsig {
+					if {[lsearch -exact $cwords $w] != -1} {
+						incr matched
+					} elseif {$w ne "1" && [string is digit -strict $w]} {
+						set close 0
+					}
+				}
+				if {$close && $matched >= $minMatch} {
+					set extra [expr {abs([llength $cwords] - [llength $qwords])}]
+					set score [expr {$matched * 1000 / [llength $qsig] - $extra * 15 - $idx * 5}]
+					if {$score < 1} { set score 1 }
+				}
+			}
+
 			if {$score > $bestScore} {
 				set bestScore $score
 				set best $it
 			}
+			incr idx
 		}
 		return $best
 	}
 
+	proc ExtractEnglishText {text} {
+		variable games
+		if {![string equal -nocase $games(steam_lang) "english"]} {
+			return $text
+		}
+		# Some RAWG descriptions include multiple language blocks (e.g. "Português: ... English: ...")
+		set langPat {(?:Portugu\u00eas|Portugues|Espa\u00f1ol|Espanol|Fran\u00e7ais|Francais|Deutsch|Italiano|Polski|Nederlands|T\u00fcrk\u00e7e|\u0420\u0443\u0441\u0441\u043a\u0438\u0439)}
+		if {[regexp -nocase -- "${langPat}.*?(?:^|\[\\r\\n\\s\])English\\s*\[:\\-\]\\s*(.+)\$" $text -> eng]} {
+			set eng [string trim $eng]
+			if {[string length $eng] >= 15} {
+				set text $eng
+			}
+		}
+		# Also trim a trailing non-English section if preceded by an English section
+		if {[regexp -nocase -- "^(.{15,}?)(?:\[\\r\\n\]+|\\s+)${langPat}\\s*:" $text -> engOnly]} {
+			set text [string trim $engOnly]
+		}
+		return $text
+	}
+
 	proc SanitizeText {text {maxLen 0}} {
+		variable ns
+		set text [${ns}::ExtractEnglishText $text]
 		# Strip basic HTML tags, decode common entities, collapse whitespace
 		regsub -all -- {<[^>]+>} $text " " text
 		set text [string map {
-			"&amp;" "&" "&quot;" "\"" "&#39;" "'" "&apos;" "'"
-			"&lt;" "<" "&gt;" ">" "&nbsp;" " " "\r" " " "\n" " " "\t" " "
+			"&amp;" "&" "&quot;" "\"" "&#39;" "'" "&#x27;" "'" "&apos;" "'"
+			"&#8217;" "'" "&rsquo;" "'" "&#8216;" "'" "&lsquo;" "'"
+			"&#8220;" "\"" "&ldquo;" "\"" "&#8221;" "\"" "&rdquo;" "\""
+			"&#8211;" "-" "&ndash;" "-" "&#8212;" "-" "&mdash;" "-"
+			"&hellip;" "..." "&lt;" "<" "&gt;" ">" "&nbsp;" " "
+			"\r" " " "\n" " " "\t" " "
 		} $text]
 		regsub -all -- {\s+} [string trim $text] " " text
 		if {$maxLen > 3 && [string length $text] > $maxLen} {
@@ -564,12 +666,14 @@ namespace eval ::ngBot::plugin::Games {
 					-proxytype $games(proxytype) \
 					-proxyuserpwd "$games(proxyuser):$games(proxypass)" \
 					-useragent $games(useragent) \
+					-httpheader [list "Accept-Language: en-US,en;q=0.9"] \
 					-bodyvar body \
 					-timeoutms $games(timeout)
 			} cerr]} {
 				return -code error "Connection error"
 			}
-			return [encoding convertfrom utf-8 $body]
+			catch {set body [encoding convertfrom utf-8 $body]}
+			return $body
 		}
 
 		if {![info exists games(_http_ready)]} {
@@ -578,7 +682,8 @@ namespace eval ::ngBot::plugin::Games {
 			set games(_http_ready) 1
 		}
 
-		if {[catch {::http::geturl $uri -binary 1 -timeout $games(timeout)} token]} {
+		set hdrs [list "Accept-Language" "en-US,en;q=0.9"]
+		if {[catch {::http::geturl $uri -timeout $games(timeout) -binary 1 -headers $hdrs} token]} {
 			return -code error "Connection error"
 		}
 
@@ -592,12 +697,14 @@ namespace eval ::ngBot::plugin::Games {
 		if {[llength [info commands ::http::ncode]]} {
 			catch {set ncode [::http::ncode $token]}
 		}
-		set data [encoding convertfrom utf-8 [::http::data $token]]
+		set data [::http::data $token]
 		::http::cleanup $token
 
 		if {$ncode >= 400} {
 			return -code error "HTTP $ncode"
 		}
+		# JSON APIs (RFC 8259) are UTF-8 even without charset=utf-8 in Content-Type
+		catch {set data [encoding convertfrom utf-8 $data]}
 		return $data
 	}
 
@@ -618,9 +725,9 @@ namespace eval ::ngBot::plugin::Games {
 			return -code error "No results found on Steam for \"$query\""
 		}
 
-		set best [${ns}::PickBestResult $query $items]
+		set best [${ns}::PickBestMatch $query $items name]
 		if {$best eq ""} {
-			return -code error "No relevant match found on Steam for \"$query\""
+			return -code error "No close match found on Steam for \"$query\""
 		}
 
 		set appid [${ns}::DictGet $best id]
@@ -697,22 +804,26 @@ namespace eval ::ngBot::plugin::Games {
 
 		set enc [${ns}::UrlEncode $query]
 		set keyEnc [${ns}::UrlEncode $games(rawg_apikey)]
-		set searchUrl "https://api.rawg.io/api/games?key=$keyEnc&page_size=5&search=$enc"
+		set baseUrl "https://api.rawg.io/api/games?key=$keyEnc&page_size=10&search=$enc"
 		set pid [${ns}::RawgPlatformId $platform]
 		if {$pid ne ""} {
-			append searchUrl "&platforms=$pid"
+			append baseUrl "&platforms=$pid"
 		}
 
-		set raw [${ns}::FetchUrl $searchUrl]
-		set doc [${ns}::JsonDecode $raw]
-		set results [${ns}::DictGet $doc results]
-		if {[llength $results] == 0} {
-			return -code error "No results found on RAWG for \"$query\""
+		set best ""
+		foreach suffix [list "&search_precise=true" ""] {
+			set raw [${ns}::FetchUrl "${baseUrl}${suffix}"]
+			set doc [${ns}::JsonDecode $raw]
+			set results [${ns}::DictGet $doc results]
+			if {[llength $results] > 0} {
+				set best [${ns}::PickBestMatch $query $results name]
+				if {$best ne ""} {
+					break
+				}
+			}
 		}
-
-		set best [${ns}::PickBestResult $query $results]
 		if {$best eq ""} {
-			return -code error "No relevant match found on RAWG for \"$query\""
+			return -code error "No close match found on RAWG for \"$query\""
 		}
 
 		set gid [${ns}::DictGet $best id]
@@ -884,7 +995,7 @@ namespace eval ::ngBot::plugin::Games {
 			return 1
 		}
 
-		if {[catch {${ns}::FindInfo $text [list] false} logData] != 0} {
+		if {[catch {${ns}::FindInfo $text [list] auto} logData] != 0} {
 			${np}::sndone $target "Games Error :: $logData"
 			return 0
 		}

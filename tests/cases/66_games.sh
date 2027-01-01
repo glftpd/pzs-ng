@@ -73,10 +73,38 @@ set c2 [::ngBot::plugin::Games::CleanReleaseName "Super.Mario.Bros.Wonder.NSW-VE
 check "CleanReleaseName detects Nintendo Switch platform hint" [expr {[lindex $c2 0] eq "Super Mario Bros Wonder" && [lindex $c2 1] eq "switch"}] $c2
 set c3 [::ngBot::plugin::Games::CleanReleaseName "God.of.War.Ragnarok.PS5-DUPLEX" true]
 check "CleanReleaseName detects PS5 platform hint" [expr {[lindex $c3 0] eq "God of War Ragnarok" && [lindex $c3 1] eq "ps5"}] $c3
-set c4 [::ngBot::plugin::Games::CleanReleaseName "Noble.Fates.Update.v1.0.4.9-GROUP" false]
-check "CleanReleaseName cleans scene release names passed to !game trigger" [expr {[lindex $c4 0] eq "Noble Fates" && [lindex $c4 1] eq ""}] $c4
-set c5 [::ngBot::plugin::Games::CleanReleaseName "Half-Life" false]
-check "CleanReleaseName preserves normal hyphenated game titles in !game" [expr {[lindex $c5 0] eq "Half-Life"}] $c5
+set c4 [::ngBot::plugin::Games::CleanReleaseName "Noble.Fates.Update.v1.0.4.9-GROUP" auto]
+check "CleanReleaseName auto mode cleans scene release passed to !game" [expr {[lindex $c4 0] eq "Noble Fates" && [lindex $c4 1] eq ""}] $c4
+set c5 [::ngBot::plugin::Games::CleanReleaseName "Spider-Man" auto]
+set c6 [::ngBot::plugin::Games::CleanReleaseName "Half-Life 2" auto]
+set c7 [::ngBot::plugin::Games::CleanReleaseName "X-COM" auto]
+set c8 [::ngBot::plugin::Games::CleanReleaseName "Hades-3DM" auto]
+check "CleanReleaseName auto mode preserves hyphenated titles and strips scene groups" [expr {
+	[lindex $c5 0] eq "Spider-Man" &&
+	[lindex $c6 0] eq "Half-Life 2" &&
+	[lindex $c7 0] eq "X-COM" &&
+	[lindex $c8 0] eq "Hades"
+}] [list $c5 $c6 $c7 $c8]
+
+set bad [list]
+foreach {rel want} {
+	Lets.Build.a.Zoo.Build.12345-TENOKE              {Lets Build a Zoo}
+	Persona.3.Portable-RUNE                          {Persona 3 Portable}
+	Learn.Japanese.To.Survive.Hiragana.Battle-TENOKE {Learn Japanese To Survive Hiragana Battle}
+	Nintendo.Switch.Sports.NSW-VENOM                 {Nintendo Switch Sports}
+	Cyberpunk.2077-GOG                               {Cyberpunk 2077}
+	Two.Point.Hospital.German.Linux-GRP              {Two Point Hospital}
+	Starfield.Plus.12.Trainer-FLiNG                  {Starfield}
+	Hogwarts.Legacy.Bonus.Content-EMPRESS            {Hogwarts Legacy}
+	Hollow.Knight.v1a-GROUP                          {Hollow Knight}
+	God.of.War.PS2-PARADOX                           {God of War}
+	Baldurs.Gate.3.Deluxe.Edition-RUNE               {Baldurs Gate 3}
+	Mafia.Definitive.Edition-RUNE                    {Mafia Definitive Edition}
+} {
+	set got [lindex [::ngBot::plugin::Games::CleanReleaseName $rel auto] 0]
+	if {$got ne $want} { lappend bad [list $rel $got] }
+}
+check "CleanReleaseName strips tags without truncating real titles" [expr {[llength $bad] == 0}] $bad
 
 # 3. Steam Store API lookup (search + appdetails)
 set steam_search {{"total":1,"items":[{"id":1091500,"name":"Cyberpunk 2077"}]}}
@@ -117,23 +145,70 @@ check "Auto provider prioritizes RAWG with platform=187 for PS5 releases when ke
 	$g(metacritic) == 94 &&
 	$g(rating) eq "4.7/5" &&
 	$g(esrb) eq "Mature" &&
-	[string first "platforms=187" [lindex $::http::urls 0]] != -1
+	[string first "platforms=187" [lindex $::http::urls 0]] != -1 &&
+	[string first "search_precise=true" [lindex $::http::urls 0]] != -1
 }] [array get g]
 
-# 6. Auto fallback: Steam returns empty -> falls back to RAWG; unrelated fuzzy hits rejected
-set fb_search {{"results":[{"id":58175,"name":"Fallback Game"}]}}
-set fb_desc_utf8 [encoding convertto utf-8 "Portugu\u00eas: Voc\u00ea \u00e9 um her\u00f3i."]
-set fb_detail [string map [list __DESC__ $fb_desc_utf8] {{"id":58175,"slug":"fallback-game","name":"Fallback Game","released":"2022-11-09","metacritic":90,"rating":4.5,"genres":[{"name":"Action"}],"platforms":[{"platform":{"name":"PC"}}],"developers":[{"name":"Dev"}],"publishers":[{"name":"Pub"}],"esrb_rating":{"name":"Teen"},"description_raw":"__DESC__"}}]
+# 6. Auto fallback: Steam returns empty -> falls back to RAWG (with matching title)
+set fb_search {{"results":[{"id":99999,"name":"Fallback Game"}]}}
+set fb_detail {{"id":99999,"slug":"fallback-game","name":"Fallback Game","released":"2024-01-01","metacritic":80,"rating":4.2,"genres":[{"name":"Indie"}],"platforms":[{"platform":{"name":"PC"}}],"developers":[{"name":"Dev"}],"publishers":[{"name":"Pub"}],"esrb_rating":null,"description_raw":"A valid fallback game."}}
 set ::http::replies [list {{"total":0,"items":[]}} $fb_search $fb_detail]
 array unset g
 array set g [::ngBot::plugin::Games::LookupGame "Fallback Game"]
-check "Auto provider falls back from Steam to RAWG and decodes UTF-8 JSON" [expr {
-	$g(source) eq "RAWG" && $g(id) == 58175 &&
-	$g(description) eq "Portugu\u00eas: Voc\u00ea \u00e9 um her\u00f3i."
-}] [array get g]
-set ::http::replies [list {{"total":0,"items":[]}} {{"results":[{"id":999,"name":"Experiment 9-0"}]}}]
-set rc_bad [catch {::ngBot::plugin::Games::LookupGame "Noble Fates"} err_bad]
-check "Unrelated fuzzy search hit (Experiment 9-0 for Noble Fates) is rejected" [expr {$rc_bad != 0}] $err_bad
+check "Auto provider falls back from Steam to RAWG when Steam has no match" [expr {$g(source) eq "RAWG" && $g(id) == 99999}]
+
+# 6b. Relevance filter rejects unrelated results (e.g. Noble Fates must not match Experiment 9-0)
+set bogus_rawg {{"results":[{"id":632000,"name":"Experiment 9-0"}]}}
+set ::http::replies [list {{"total":0,"items":[]}} $bogus_rawg $bogus_rawg]
+set rc_bogus [catch {::ngBot::plugin::Games::LookupGame "Noble Fates"} err_bogus]
+check "Relevance filter rejects unrelated fuzzy match like Experiment 9-0" [expr {$rc_bogus != 0}] $err_bogus
+
+# 6c. UTF-8 decoding + bilingual English extraction + diacritic matching (Ragnarök -> Ragnarok)
+set utf8_str [subst -nocommands -novariables {{"id":777,"slug":"bilingual-game","name":"Bilingual Game","released":"2023-05-01","metacritic":null,"rating":0,"genres":[{"name":"Action"}],"platforms":[{"platform":{"name":"PC"}}],"developers":[],"publishers":[],"esrb_rating":null,"description_raw":"Portugu\u00eas: Sinopse: Voc\u00ea \u00e9 um experimento.\\nEnglish: Synopsis: You are an experiment escaping the lab."}}]
+set utf8_json [encoding convertto utf-8 $utf8_str]
+set bi_search [encoding convertto utf-8 {{"results":[{"id":777,"name":"Bilingual Game"}]}}]
+set ::http::replies [list {{"total":0,"items":[]}} $bi_search $utf8_json]
+array unset g
+array set g [::ngBot::plugin::Games::LookupGame "Bilingual Game"]
+check "UTF-8 bytes decode cleanly and ExtractEnglishText selects English synopsis" [expr {
+	$g(description) eq "Synopsis: You are an experiment escaping the lab."
+}] $g(description)
+set best_diac [::ngBot::plugin::Games::PickBestMatch "God of War Ragnarok" [list [dict create id 1 name "God of War Ragnar\u00f6k"]] name]
+check "PickBestMatch folds diacritics (Ragnarök matches Ragnarok)" [expr {[dict get $best_diac id] == 1}] $best_diac
+set best_phrase [::ngBot::plugin::Games::PickBestMatch "Spider-Man" [list [dict create id 10 name "Marvel's Spider-Man 2"] [dict create id 20 name "Man Face Spider I"]] name]
+check "PickBestMatch prefers contiguous phrase over scattered words" [expr {[dict get $best_phrase id] == 10}] $best_phrase
+set bad [list]
+foreach {query names want} {
+	{Noble Fates}                 {{Twisted Fates} {Noble Armada}}         {}
+	{Astro Bot}                   {{Astro Colony} {Bot Vice}}              {}
+	{Astro Bot}                   {{Sackboy: A Big Adventure - ASTRO BOT Costume}} {}
+	{Football Manager 2024}       {{Football Manager 2024 In-game Editor}} {}
+	{Hades Soundtrack}            {{Hades Original Soundtrack}}            {Hades Original Soundtrack}
+	{Final Fantasy XVI}           {{FINAL FANTASY XV}}                     {}
+	{Football Manager 2024}       {{Football Manager 2023}}                {}
+	{Civilization 7}              {{Civilization VI} {Civilization VII}}   {Civilization VII}
+	{Elden Ring Deluxe Edition}   {{ELDEN RING}}                           {ELDEN RING}
+	{STALKER 2}                   {{S.T.A.L.K.E.R. 2: Heart of Chornobyl}} {S.T.A.L.K.E.R. 2: Heart of Chornobyl}
+	{Warhammer 40K Space Marine 2} {{Warhammer 40,000: Space Marine 2}}    {Warhammer 40,000: Space Marine 2}
+} {
+	set items [list]
+	foreach name $names { lappend items [dict create id 1 name $name] }
+	set got [::ngBot::plugin::Games::DictGet [::ngBot::plugin::Games::PickBestMatch $query $items name] name]
+	if {$got ne $want} { lappend bad [list $query $got] }
+}
+check "PickBestMatch rejects partial-word and wrong-sequel matches" [expr {[llength $bad] == 0}] $bad
+
+# 6d. !game trigger cleans scene release name before querying Steam
+set nf_search {{"total":1,"items":[{"id":1769420,"name":"Noble Fates"}]}}
+set nf_detail {{"1769420":{"success":true,"data":{"name":"Noble Fates","steam_appid":1769420,"is_free":false,"short_description":"Lead your kingdom of mortals in a fantasy world.","developers":["Xobermon, LLC"],"publishers":["Xobermon, LLC"],"platforms":{"windows":true,"mac":false,"linux":false},"genres":[{"description":"Indie"},{"description":"RPG"},{"description":"Simulation"},{"description":"Strategy"}],"release_date":{"date":"Dec 14, 2021"},"price_overview":{"final_formatted":"$24.99"}}}}}
+set ::http::replies [list $nf_search $nf_detail]
+set ::http::urls [list]
+set ::sent_one [list]
+::ngBot::plugin::Games::Trigger teqnodude u@h * #main "Noble.Fates.Update.v1.0.4.9-GROUP"
+check "Trigger !game cleans Noble.Fates.Update.v1.0.4.9-GROUP and matches Noble Fates" [expr {
+	[string first "term=Noble%20Fates" [lindex $::http::urls 0]] != -1 &&
+	[lindex $::sent_one 0 1 2 0] eq "Noble Fates"
+}] [list $::http::urls $::sent_one]
 
 # 7. LogEvent routes through ng_format + sndall (Blow.tcl compatible) & skips ignored subdirs
 set ::sent_all [list]
