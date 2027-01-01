@@ -30,6 +30,7 @@ unit convhsize "convert()/convert_user()/convert_group(): %! auto-scales B/KB/MB
 unit unzipok   "unzip_status_ok(): allow_error2_in_unzip checks unzip exit code, not errno"
 unit avihard   "avinfo(): 0xffffffff chunk wrap, zero dwScale/height, and fd leak checks"
 unit mkvmp4    "avinfo(): MKV/MP4 metadata extraction and malformed input hardening"
+unit audioext  "get_audio_info(): native FLAC, Ogg Vorbis/Opus, M4A metadata, symlink and leak hardening"
 unit mp3hard   "get_audio_header_start()/get_mpeg_audio_info(): short ID3v2, bad synchsafe, truncated Xing"
 unit indexfile "create_indexfile(): heap allocation and qsort avoid stack/VLA overflow"
 unit racedataio "verify_racedata()/remove_from_race()/writerace()/readrace(): buffered I/O and no-op skip"

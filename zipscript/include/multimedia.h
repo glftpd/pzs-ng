@@ -12,6 +12,9 @@ void get_mpeg_audio_info(char *, struct audio *);
 #ifdef HAVE_FLAC_HEADERS
 void get_flac_audio_info(char *, struct audio *);
 #endif
+void get_flac_native_audio_info(char *, struct audio *);
+void get_ogg_audio_info(char *, struct audio *);
+void get_m4a_audio_info(char *, struct audio *);
 
 const unsigned char *fourcc(FOURCC);
 void avierror(const char *);

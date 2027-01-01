@@ -316,7 +316,9 @@ audio_nosort_dirs <PATHS>
 
 audio_types <STRING>
 	Comma-separated list of files considered to be audio files. Sorting will
-	apply on directories containing these.
+	apply on directories containing these. Built-in metadata parsing supports
+	mp3, flac (native fallback when built without libFLAC), ogg, oga, opus,
+	and m4a.
 	Default: "mp3,flac"
 
 audio_year_check <TRUE|FALSE>

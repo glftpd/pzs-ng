@@ -706,6 +706,352 @@ static int t_mkvmp4(void)
 	return check(ok, "avinfo() parses MKV/MP4 video+audio metadata and rejects corrupt inputs without leaks");
 }
 
+static size_t put_le16(unsigned char *p, unsigned int v) {
+	p[0] = (unsigned char)(v & 0xff); p[1] = (unsigned char)((v >> 8) & 0xff); return 2;
+}
+static size_t put_le32(unsigned char *p, unsigned int v) {
+	p[0] = (unsigned char)(v & 0xff);         p[1] = (unsigned char)((v >> 8) & 0xff);
+	p[2] = (unsigned char)((v >> 16) & 0xff); p[3] = (unsigned char)((v >> 24) & 0xff); return 4;
+}
+static size_t put_le64(unsigned char *p, unsigned long long v) {
+	put_le32(p, (unsigned int)(v & 0xffffffffULL));
+	put_le32(p + 4, (unsigned int)((v >> 32) & 0xffffffffULL));
+	return 8;
+}
+static size_t mk_vc(unsigned char *dst, const char *vendor, const char *const *tags, size_t ntags) {
+	size_t p = 0, i, l;
+	l = strlen(vendor);
+	p += put_le32(dst + p, (unsigned int)l);
+	memcpy(dst + p, vendor, l); p += l;
+	p += put_le32(dst + p, (unsigned int)ntags);
+	for (i = 0; i < ntags; i++) {
+		l = strlen(tags[i]);
+		p += put_le32(dst + p, (unsigned int)l);
+		memcpy(dst + p, tags[i], l); p += l;
+	}
+	return p;
+}
+static size_t mk_ogg_page(unsigned char *dst, unsigned char flags, unsigned long long gran,
+                          unsigned int serial, unsigned int seq, const unsigned char *body, size_t blen) {
+	size_t p = 0, rem = blen, nseg = 0;
+	unsigned char segs[255];
+	if (rem == 0) {
+		segs[nseg++] = 0;
+	} else {
+		while (rem >= 255 && nseg < 254) { segs[nseg++] = 255; rem -= 255; }
+		segs[nseg++] = (unsigned char)rem;
+	}
+	memcpy(dst + p, "OggS", 4); p += 4;
+	dst[p++] = 0;
+	dst[p++] = flags;
+	p += put_le64(dst + p, gran);
+	p += put_le32(dst + p, serial);
+	p += put_le32(dst + p, seq);
+	p += put_le32(dst + p, 0); /* CRC unused by metadata parser */
+	dst[p++] = (unsigned char)nseg;
+	memcpy(dst + p, segs, nseg); p += nseg;
+	if (blen) { memcpy(dst + p, body, blen); p += blen; }
+	return p;
+}
+static size_t mk_ilst_item(unsigned char *dst, const char atom[4], unsigned int dtype,
+                           const unsigned char *val, size_t vlen) {
+	unsigned char dpay[128], dbox[140];
+	size_t dp = 0, db;
+	dp += put_be32(dpay + dp, dtype);
+	dp += put_be32(dpay + dp, 0);
+	memcpy(dpay + dp, val, vlen); dp += vlen;
+	db = mk_box(dbox, "data", dpay, dp);
+	return mk_box(dst, atom, dbox, db);
+}
+
+/* Native FLAC, Ogg Vorbis, Ogg Opus, and M4A/AAC metadata + O_NOFOLLOW + corrupt/fd-leak tests */
+static int t_audioext(void)
+{
+	struct audio a;
+	FILE *fp;
+	int ok = 1, fd_before, fd_after;
+
+	/* 1. Native FLAC with PADDING + VORBIS_COMMENT (+ ID3v2-prefixed variant) */
+	{
+		unsigned char flac[512], vc[256];
+		static const char *const tags[] = {
+			"ARTIST=Daft Punk", "TITLE=Aerodynamic", "ALBUM=Discovery",
+			"DATE=2001-03-12", "GENRE=Electronic"
+		};
+		size_t vlen = mk_vc(vc, "reference libFLAC 1.4.3", tags, 5);
+		size_t p = 0;
+
+		memcpy(flac + p, "fLaC", 4); p += 4;
+		/* STREAMINFO (type 0, len 34): 44100 Hz, 2ch, 16-bit, 441000 samples (10s) */
+		flac[p++] = 0x00; flac[p++] = 0x00; flac[p++] = 0x00; flac[p++] = 34;
+		memset(flac + p, 0, 34);
+		/* sr=44100 (0x0AC44): [10]=0x0A, [11]=0xC4, [12]=(4<<4)|((2-1)<<1)|0 = 0x42, [13]=0xF0 (16-bit) */
+		flac[p + 10] = 0x0A; flac[p + 11] = 0xC4; flac[p + 12] = 0x42; flac[p + 13] = 0xF0;
+		put_be32(flac + p + 14, 441000U);
+		p += 34;
+		/* PADDING (type 1, len 8) */
+		flac[p++] = 0x01; flac[p++] = 0x00; flac[p++] = 0x00; flac[p++] = 8;
+		memset(flac + p, 0, 8); p += 8;
+		/* VORBIS_COMMENT (last=1, type 4) */
+		flac[p++] = 0x84; flac[p++] = 0; flac[p++] = (unsigned char)((vlen >> 8) & 0xff); flac[p++] = (unsigned char)(vlen & 0xff);
+		memcpy(flac + p, vc, vlen); p += vlen;
+
+		fp = fopen("test.flac", "wb");
+		fwrite(flac, 1, p, fp);
+		if (fseeko(fp, 1250000 - 1, SEEK_SET) == 0) fputc(0, fp); /* 1.25 MB / 10s = 1000 kbps */
+		fclose(fp);
+
+		/* Direct native FLAC check (runs even when libFLAC is compiled in) */
+		memset(&a, 0, sizeof(a));
+		strcpy(a.id3_year, "0000"); strcpy(a.id3_artist, "Unknown");
+		strcpy(a.id3_title, "Unknown"); strcpy(a.id3_album, "Unknown");
+		strcpy(a.bitrate, "0"); strcpy(a.samplingrate, "0");
+		get_flac_native_audio_info("test.flac", &a);
+		if (strcmp(a.codec, "FLAC") != 0 || strcmp(a.layer, "None") != 0 ||
+		    strcmp(a.samplingrate, "44100") != 0 || strcmp(a.channelmode, "2 Channels") != 0 ||
+		    strcmp(a.bitrate, "1000") != 0 || strcmp(a.id3_artist, "Daft Punk") != 0 ||
+		    strcmp(a.id3_title, "Aerodynamic") != 0 || strcmp(a.id3_album, "Discovery") != 0 ||
+		    strcmp(a.id3_year, "2001") != 0 || strcmp(a.id3_genre, "Electronic") != 0 ||
+		    strcmp(a.vbr_version_string, "libFLAC 1.4.3") != 0)
+			ok = 0;
+
+		/* Also verify get_audio_info() dispatches .flac cleanly (libFLAC or native fallback) */
+		memset(&a, 0, sizeof(a));
+		get_audio_info("test.flac", &a);
+		if (strcmp(a.codec, "FLAC") != 0 || strcmp(a.samplingrate, "44100") != 0 ||
+		    strcmp(a.channelmode, "2 Channels") != 0 || strcmp(a.id3_artist, "Daft Punk") != 0 ||
+		    strcmp(a.id3_year, "2001") != 0 || strcmp(a.id3_genre, "Electronic") != 0)
+			ok = 0;
+
+		/* Symlink must be refused by O_NOFOLLOW */
+		unlink("link.flac");
+		if (symlink("test.flac", "link.flac") == 0) {
+			memset(&a, 0, sizeof(a));
+			strcpy(a.id3_artist, "Unknown"); strcpy(a.samplingrate, "0");
+			get_flac_native_audio_info("link.flac", &a);
+			if (strcmp(a.id3_artist, "Unknown") != 0 || strcmp(a.samplingrate, "0") != 0)
+				ok = 0;
+			unlink("link.flac");
+		}
+
+		/* ID3v2-prefixed FLAC */
+		{
+			unsigned char id3[14] = {'I','D','3', 3, 0, 0, 0, 0, 0, 4, 'T','A','G','!'};
+			fp = fopen("id3.flac", "wb");
+			fwrite(id3, 1, sizeof(id3), fp);
+			fwrite(flac, 1, p, fp);
+			fclose(fp);
+			memset(&a, 0, sizeof(a));
+			strcpy(a.id3_artist, "Unknown"); strcpy(a.samplingrate, "0");
+			get_flac_native_audio_info("id3.flac", &a);
+			if (strcmp(a.samplingrate, "44100") != 0 || strcmp(a.id3_artist, "Daft Punk") != 0)
+				ok = 0;
+			unlink("id3.flac");
+		}
+		unlink("test.flac");
+	}
+
+	/* 2. Ogg Vorbis (nominal bitrate + VorbisComment tags + symlink rejection) */
+	{
+		unsigned char ogg[512], idp[30], cmp[256];
+		static const char *const tags[] = {
+			"ARTIST=Boards of Canada", "TITLE=Roygbiv",
+			"ALBUM=Music Has the Right", "DATE=1998", "GENRE=ambient"
+		};
+		size_t clen, p = 0;
+
+		memset(idp, 0, sizeof(idp));
+		memcpy(idp, "\x01vorbis", 7);
+		put_le32(idp + 7, 0);
+		idp[11] = 2;
+		put_le32(idp + 12, 44100U);
+		put_le32(idp + 20, 192000U); /* 192 kbps nominal */
+		idp[29] = 1;
+
+		memcpy(cmp, "\x03vorbis", 7);
+		clen = 7 + mk_vc(cmp + 7, "Xiph.Org libVorbis I", tags, 5);
+		p += mk_ogg_page(ogg + p, 0x02, 0, 0x12345678U, 0, idp, sizeof(idp));
+		p += mk_ogg_page(ogg + p, 0x00, 0, 0x12345678U, 1, cmp, clen);
+
+		fp = fopen("test.ogg", "wb");
+		fwrite(ogg, 1, p, fp);
+		fclose(fp);
+
+		memset(&a, 0, sizeof(a));
+		get_audio_info("test.ogg", &a);
+		if (strcmp(a.codec, "Vorbis") != 0 || strcmp(a.layer, "None") != 0 ||
+		    strcmp(a.samplingrate, "44100") != 0 || strcmp(a.channelmode, "2 Channels") != 0 ||
+		    strcmp(a.bitrate, "192") != 0 || strcmp(a.id3_artist, "Boards of Canada") != 0 ||
+		    strcmp(a.id3_title, "Roygbiv") != 0 || strcmp(a.id3_album, "Music Has the Right") != 0 ||
+		    strcmp(a.id3_year, "1998") != 0 || strcmp(a.id3_genre, "Ambient") != 0)
+			ok = 0;
+
+		unlink("link.ogg");
+		if (symlink("test.ogg", "link.ogg") == 0) {
+			memset(&a, 0, sizeof(a));
+			get_audio_info("link.ogg", &a);
+			if (strcmp(a.id3_artist, "Unknown") != 0 || strcmp(a.samplingrate, "0") != 0)
+				ok = 0;
+			unlink("link.ogg");
+		}
+		unlink("test.ogg");
+	}
+
+	/* 3. Ogg Opus (tail granule bitrate + pre_skip + vendor control-char sanitization) */
+	{
+		unsigned char head[512], tail[64], oh[19], ot[256];
+		static const char *const tags[] = {
+			"ARTIST=Aphex Twin", "TITLE=Xtal", "ALBUM=SAW 85-92",
+			"YEAR=1992", "GENRE=Electronic"
+		};
+		size_t otlen, hp = 0, tp = 0;
+
+		memset(oh, 0, sizeof(oh));
+		memcpy(oh, "OpusHead", 8);
+		oh[8] = 1; oh[9] = 2;
+		put_le16(oh + 10, 312U);
+		put_le32(oh + 12, 48000U);
+
+		memcpy(ot, "OpusTags", 8);
+		otlen = 8 + mk_vc(ot + 8, "libopus 1.4\r\ninj", tags, 5);
+		hp += mk_ogg_page(head + hp, 0x02, 0, 0xCAFEBABEU, 0, oh, sizeof(oh));
+		hp += mk_ogg_page(head + hp, 0x00, 0, 0xCAFEBABEU, 1, ot, otlen);
+		/* Tail page: granule = 480312 (10s @ 48kHz after pre_skip 312), file 160000B -> 128 kbps */
+		tp = mk_ogg_page(tail, 0x04, 480312ULL, 0xCAFEBABEU, 2, (const unsigned char *)"ok", 2);
+
+		fp = fopen("test.opus", "wb");
+		fwrite(head, 1, hp, fp);
+		if (fseeko(fp, (off_t)(160000 - tp), SEEK_SET) == 0)
+			fwrite(tail, 1, tp, fp);
+		fclose(fp);
+
+		memset(&a, 0, sizeof(a));
+		get_audio_info("test.opus", &a);
+		if (strcmp(a.codec, "Opus") != 0 || strcmp(a.samplingrate, "48000") != 0 ||
+		    strcmp(a.channelmode, "2 Channels") != 0 || strcmp(a.bitrate, "128") != 0 ||
+		    strcmp(a.id3_artist, "Aphex Twin") != 0 || strcmp(a.id3_title, "Xtal") != 0 ||
+		    strcmp(a.id3_year, "1992") != 0 || strcmp(a.id3_genre, "Electronic") != 0 ||
+		    strcmp(a.vbr_version_string, "libopus 1.4inj") != 0)
+			ok = 0;
+		unlink("test.opus");
+	}
+
+	/* 4. M4A / AAC with moov AFTER mdat, esds avgBitrate, and iTunes ilst atoms */
+	{
+		unsigned char ftyp_p[8] = {'M','4','A',' ', 0,0,0,0};
+		unsigned char mdat_p[16];
+		unsigned char mdhd[24], hdlr[12], esds_p[26], stsd[96];
+		unsigned char stbl[140], minf[160], mdia[240], trak[260];
+		unsigned char ilst_p[512], ilst[530], meta_p[550], meta[570], udta[590];
+		unsigned char moov_p[900], m4a[1024];
+		unsigned char gnre_v[2] = {0, 18}; /* ID3v1 17 + 1 = Rock */
+		size_t n, m, ip = 0, mp = 0, p = 0;
+
+		memset(mdat_p, 0, sizeof(mdat_p));
+		memset(mdhd, 0, sizeof(mdhd));
+		put_be32(mdhd + 12, 44100U); put_be32(mdhd + 16, 441000U);
+		memset(hdlr, 0, sizeof(hdlr)); memcpy(hdlr + 8, "soun", 4);
+
+		/* esds: FullBox(4) + tag 03 len 19 [ESID(2) flags(1) + tag 04 len 13 [... avgBitrate=256000]] */
+		memset(esds_p, 0, sizeof(esds_p));
+		esds_p[4] = 0x03; esds_p[5] = 19;
+		esds_p[9] = 0x04; esds_p[10] = 13;
+		esds_p[11] = 0x40; esds_p[12] = 0x15;
+		put_be32(esds_p + 16, 320000U); /* maxBitrate */
+		put_be32(esds_p + 20, 256000U); /* avgBitrate = 256 kbps */
+
+		memset(stsd, 0, sizeof(stsd));
+		put_be32(stsd + 4, 1); /* entry_count */
+		put_be32(stsd + 8, 36 + 8 + sizeof(esds_p));
+		memcpy(stsd + 12, "mp4a", 4);
+		put_be16(stsd + 8 + 24, 2);
+		put_be32(stsd + 8 + 32, 44100U << 16);
+		mk_box(stsd + 8 + 36, "esds", esds_p, sizeof(esds_p));
+
+		n = mk_box(stbl, "stsd", stsd, 8 + 36 + 8 + sizeof(esds_p));
+		n = mk_box(minf, "stbl", stbl, n);
+		m = 0;
+		m += mk_box(mdia + m, "mdhd", mdhd, sizeof(mdhd));
+		m += mk_box(mdia + m, "hdlr", hdlr, sizeof(hdlr));
+		m += mk_box(mdia + m, "minf", minf, n);
+		n = mk_box(trak, "mdia", mdia, m);
+
+		ip += mk_ilst_item(ilst_p + ip, "\xA9""ART", 1, (const unsigned char *)"Radiohead", 9);
+		ip += mk_ilst_item(ilst_p + ip, "\xA9""nam", 1, (const unsigned char *)"Airbag", 6);
+		ip += mk_ilst_item(ilst_p + ip, "\xA9""alb", 1, (const unsigned char *)"OK Computer", 11);
+		ip += mk_ilst_item(ilst_p + ip, "\xA9""day", 1, (const unsigned char *)"1997-05-21", 10);
+		ip += mk_ilst_item(ilst_p + ip, "gnre", 0, gnre_v, 2);
+		ip += mk_ilst_item(ilst_p + ip, "\xA9""too", 1, (const unsigned char *)"Lavf60.16.100", 13);
+		m = mk_box(ilst, "ilst", ilst_p, ip);
+		memset(meta_p, 0, 4);
+		memcpy(meta_p + 4, ilst, m);
+		m = mk_box(meta, "meta", meta_p, 4 + m);
+		m = mk_box(udta, "udta", meta, m);
+
+		mp += mk_box(moov_p + mp, "trak", trak, n);
+		memcpy(moov_p + mp, udta, m); mp += m;
+		p += mk_box(m4a + p, "ftyp", ftyp_p, sizeof(ftyp_p));
+		p += mk_box(m4a + p, "mdat", mdat_p, sizeof(mdat_p));
+		p += mk_box(m4a + p, "moov", moov_p, mp);
+
+		fp = fopen("test.m4a", "wb");
+		fwrite(m4a, 1, p, fp);
+		fclose(fp);
+
+		memset(&a, 0, sizeof(a));
+		get_audio_info("test.m4a", &a);
+		if (strcmp(a.codec, "AAC") != 0 || strcmp(a.layer, "None") != 0 ||
+		    strcmp(a.samplingrate, "44100") != 0 || strcmp(a.channelmode, "2 Channels") != 0 ||
+		    strcmp(a.bitrate, "256") != 0 || strcmp(a.id3_artist, "Radiohead") != 0 ||
+		    strcmp(a.id3_title, "Airbag") != 0 || strcmp(a.id3_album, "OK Computer") != 0 ||
+		    strcmp(a.id3_year, "1997") != 0 || strcmp(a.id3_genre, "Rock") != 0 ||
+		    strcmp(a.vbr_version_string, "Lavf60.16.100") != 0)
+			ok = 0;
+
+		unlink("link.m4a");
+		if (symlink("test.m4a", "link.m4a") == 0) {
+			memset(&a, 0, sizeof(a));
+			get_audio_info("link.m4a", &a);
+			if (strcmp(a.id3_artist, "Unknown") != 0 || strcmp(a.samplingrate, "0") != 0)
+				ok = 0;
+			unlink("link.m4a");
+		}
+		unlink("test.m4a");
+	}
+
+	/* 5. Corrupt/overflow inputs must not crash or leak file descriptors */
+	fd_before = open("/dev/null", O_RDONLY);
+	if (fd_before >= 0) close(fd_before);
+	{
+		static const unsigned char bad_flac[] = {
+			'f','L','a','C', 0x04, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
+		};
+		static const unsigned char bad_ogg[] = {
+			'O','g','g','S', 0, 2, 0,0,0,0,0,0,0,0, 1,0,0,0, 0,0,0,0, 0,0,0,0, 255, 255, 255
+		};
+		static const unsigned char bad_m4a[] = {
+			0,0,0,1, 'f','t','y','p', 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF
+		};
+		fp = fopen("bad.flac", "wb"); fwrite(bad_flac, 1, sizeof(bad_flac), fp); fclose(fp);
+		get_flac_native_audio_info("bad.flac", &a);
+		unlink("bad.flac");
+
+		fp = fopen("bad.ogg", "wb"); fwrite(bad_ogg, 1, sizeof(bad_ogg), fp); fclose(fp);
+		get_audio_info("bad.ogg", &a);
+		unlink("bad.ogg");
+
+		fp = fopen("bad.m4a", "wb"); fwrite(bad_m4a, 1, sizeof(bad_m4a), fp); fclose(fp);
+		get_audio_info("bad.m4a", &a);
+		unlink("bad.m4a");
+	}
+	fd_after = open("/dev/null", O_RDONLY);
+	if (fd_after >= 0) close(fd_after);
+	if (fd_before < 0 || fd_after != fd_before)
+		ok = 0;
+
+	return check(ok, "get_audio_info() parses native FLAC/Ogg/Opus/M4A, rejects symlinks, and leaks no fds");
+}
+
 /* get_audio_header_start() / get_mpeg_audio_info(): short ID3v2, invalid synchsafe,
  * truncated Xing frame must not read uninitialized stack bytes or leak fds. */
 static int t_mp3hard(void)
@@ -1068,6 +1414,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "avi")) return t_avi();
 	if (!strcmp(t, "avihard")) return t_avihard();
 	if (!strcmp(t, "mkvmp4")) return t_mkvmp4();
+	if (!strcmp(t, "audioext")) return t_audioext();
 	if (!strcmp(t, "mp3hard")) return t_mp3hard();
 	if (!strcmp(t, "indexfile")) return t_indexfile();
 	if (!strcmp(t, "racedataio")) return t_racedataio();

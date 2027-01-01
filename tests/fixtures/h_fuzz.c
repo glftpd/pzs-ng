@@ -39,7 +39,30 @@ int main(int argc, char **argv)
 	if (!strcmp(m, "sfv")) { v.data_type = 1; copysfv(f, "fz.sfvdata", &v); unlink("fz.sfvdata"); }
 	else if (!strcmp(m, "diz")) { cp(f, "file_id.diz"); read_diz(); }
 	else if (!strcmp(m, "mp3")) get_mpeg_audio_info((char *)f, &a);
-	else if (!strcmp(m, "audio")) { cp(f, "fz.mp3"); get_audio_info("fz.mp3", &a); }	/* dispatches on the extension (FLAC too with HAVE_FLAC_HEADERS) */
+	else if (!strcmp(m, "audio")) {
+		unsigned char hdr[12] = {0};
+		int fd = open(f, O_RDONLY);
+		ssize_t nr = (fd >= 0) ? read(fd, hdr, sizeof(hdr)) : 0;
+		if (fd >= 0) close(fd);
+		if (nr >= 4 && !memcmp(hdr, "fLaC", 4)) {
+			cp(f, "fz.flac");
+			get_audio_info("fz.flac", &a);
+			get_flac_native_audio_info("fz.flac", &a);
+			unlink("fz.flac");
+		} else if (nr >= 4 && !memcmp(hdr, "OggS", 4)) {
+			cp(f, "fz.ogg");
+			get_audio_info("fz.ogg", &a);
+			unlink("fz.ogg");
+		} else if (nr >= 8 && (!memcmp(hdr + 4, "ftyp", 4) || !memcmp(hdr + 4, "moov", 4))) {
+			cp(f, "fz.m4a");
+			get_audio_info("fz.m4a", &a);
+			unlink("fz.m4a");
+		} else {
+			cp(f, "fz.mp3");
+			get_audio_info("fz.mp3", &a);
+			unlink("fz.mp3");
+		}
+	}
 	else if (!strcmp(m, "avi")) avinfo((char *)f, &vid);
 	else if (!strcmp(m, "rar")) check_rarfile(f);
 	else if (!strcmp(m, "passwd")) buffer_users((char *)f, 0);
