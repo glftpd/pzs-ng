@@ -479,8 +479,6 @@ namespace eval ::ngBot::plugin::Games {
 			# Words that also occur inside real titles (Lets Build a Zoo, Learn
 			# Japanese To Survive, Nintendo Switch Sports): cut only at the end.
 			while {[regsub -nocase -- {\s+(?:Build|Fix|Patch|INTERNAL|PC|(?:Nintendo\s+)?SWITCH|ISO|LINUX|MACOS|OSX|RIP|DVD\d?|CD\d?|GERMAN|FRENCH|SPANISH|ITALIAN|POLISH|RUSSIAN|JAPANESE|CHINESE|KOREAN)$} $s "" s]} {}
-			# The stores list these editions as add-ons of the base game
-			regsub -nocase -- {\s+(?:Digital\s+)?(?:Deluxe|Premium|Collectors)\s+Edition$} $s "" s
 		} elseif {$stripGroup eq "auto"} {
 			# Even for space-separated !game queries, strip unmistakable trailing release tags
 			regsub -nocase -- {\s+(?:v\d+(?:\s+\d+)+|Update(?:\s+v?\d.*)?|Build\s+\d+|Hotfix|Crackfix|PROPER|REPACK|READNFO|DIRFIX|NFOFIX|MULTI\d*)(?:\s|$).*$} $s "" s
@@ -538,7 +536,7 @@ namespace eval ::ngBot::plugin::Games {
 		set minMatch [expr {[llength $qsig] / 2 + 1}]
 		set qcompact [string map {" " ""} $qnorm]
 		# Store entries that are not the game itself, unless asked for by name
-		set addonWords {soundtrack ost artbook costume skin editor dlc demo}
+		set addonWords {soundtrack ost artbook costume skin editor demo}
 
 		set best ""
 		set bestScore 0
@@ -589,6 +587,12 @@ namespace eval ::ngBot::plugin::Games {
 				if {$close && $matched >= $minMatch} {
 					set extra [expr {abs([llength $cwords] - [llength $qwords])}]
 					set score [expr {$matched * 1000 / [llength $qsig] - $extra * 15 - $idx * 5}]
+					# Prefer the edition named in the release over the base game
+					foreach w $qwords {
+						if {[lsearch -exact $qsig $w] == -1 && [lsearch -exact $cwords $w] != -1} {
+							incr score 50
+						}
+					}
 					if {$score < 1} { set score 1 }
 				}
 			}

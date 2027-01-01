@@ -98,7 +98,7 @@ foreach {rel want} {
 	Hogwarts.Legacy.Bonus.Content-EMPRESS            {Hogwarts Legacy}
 	Hollow.Knight.v1a-GROUP                          {Hollow Knight}
 	God.of.War.PS2-PARADOX                           {God of War}
-	Baldurs.Gate.3.Deluxe.Edition-RUNE               {Baldurs Gate 3}
+	Baldurs.Gate.3.Deluxe.Edition-RUNE               {Baldurs Gate 3 Deluxe Edition}
 	Mafia.Definitive.Edition-RUNE                    {Mafia Definitive Edition}
 } {
 	set got [lindex [::ngBot::plugin::Games::CleanReleaseName $rel auto] 0]
@@ -188,6 +188,7 @@ foreach {query names want} {
 	{Football Manager 2024}       {{Football Manager 2023}}                {}
 	{Civilization 7}              {{Civilization VI} {Civilization VII}}   {Civilization VII}
 	{Elden Ring Deluxe Edition}   {{ELDEN RING}}                           {ELDEN RING}
+	{Baldurs Gate 3 Deluxe Edition} {{Baldur's Gate 3} {Baldur's Gate 3 - Digital Deluxe Edition DLC}} {Baldur's Gate 3 - Digital Deluxe Edition DLC}
 	{STALKER 2}                   {{S.T.A.L.K.E.R. 2: Heart of Chornobyl}} {S.T.A.L.K.E.R. 2: Heart of Chornobyl}
 	{Warhammer 40K Space Marine 2} {{Warhammer 40,000: Space Marine 2}}    {Warhammer 40,000: Space Marine 2}
 } {
