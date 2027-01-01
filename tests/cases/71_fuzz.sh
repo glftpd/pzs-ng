@@ -29,8 +29,11 @@ seed diz    'Some.Release [01/15]\r\n(xx/15)\n'
 seed mp3    'ID3\003\000\000\000\000\000\000\377\373\220\144\000\000'
 seed stats  'USER x\nDAYUP 1 2 3\nWKUP 1 2 3\n\n'
 seed passwd 'glftpd:x:0:0:0:/site:/bin/false\nu:x:1:2::/s:/b\n'
+seed avi    'RIFF\030\000\000\000AVI LIST\004\000\000\000movi'
+printf '\032\105\337\243\201\000\030\123\200\147\377\026\124\256\153\210\256\206\203\201\001\340\201\000' > "$fz/in_avi/s1"
+printf '\000\000\000\020ftypisom\000\000\002\000\000\000\000\010moov' > "$fz/in_avi/s2"
 
-for p in sfv diz mp3 stats passwd; do
+for p in sfv diz mp3 stats passwd avi; do
 	AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_NO_UI=1 AFL_NO_AFFINITY=1 AFL_BENCH_UNTIL_CRASH=1 \
 	ASAN_OPTIONS=abort_on_error=1:detect_leaks=0:symbolize=0 UBSAN_OPTIONS=halt_on_error=1:abort_on_error=1 \
 		timeout $((SECS+20)) afl-fuzz -V "$SECS" -i "$fz/in_$p" -o "$fz/out_$p" -- "$fz/h" "$p" @@ >"$fz/afl_$p.log" 2>&1 || true

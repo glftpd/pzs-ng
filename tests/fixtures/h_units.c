@@ -550,6 +550,162 @@ static int t_avihard(void)
 	return check(fd_before >= 0 && fd_after == fd_before, "avinfo() error paths do not leak descriptors");
 }
 
+static size_t put_be16(unsigned char *p, unsigned int v) {
+	p[0] = (unsigned char)((v >> 8) & 0xff); p[1] = (unsigned char)(v & 0xff); return 2;
+}
+static size_t put_be32(unsigned char *p, unsigned int v) {
+	p[0] = (unsigned char)((v >> 24) & 0xff); p[1] = (unsigned char)((v >> 16) & 0xff);
+	p[2] = (unsigned char)((v >> 8) & 0xff);  p[3] = (unsigned char)(v & 0xff); return 4;
+}
+static size_t mk_box(unsigned char *dst, const char tag[4], const unsigned char *pay, size_t plen) {
+	put_be32(dst, (unsigned int)(8 + plen));
+	memcpy(dst + 4, tag, 4);
+	if (plen) memcpy(dst + 8, pay, plen);
+	return 8 + plen;
+}
+
+/* avinfo(): MKV (EBML) and MP4 (ISO BMFF) valid headers + malformed/corrupt inputs + fd leak check */
+static int t_mkvmp4(void)
+{
+	static struct VIDEO vi;
+	int ok = 1, rc, fd_before, fd_after;
+	FILE *fp;
+
+	/* 1. Valid MKV: 1920x1080 HEVC 23.976fps + 48000Hz 6ch E-AC-3 */
+	static const unsigned char mkv_valid[] = {
+		/* EBML header (id 1A45DFA3, size 5) */
+		0x1A,0x45,0xDF,0xA3, 0x85, 0x42,0x86,0x81,0x01,0x00,
+		/* Segment (id 18538067, unknown size 0xFF) */
+		0x18,0x53,0x80,0x67, 0xFF,
+		/* Tracks (id 1654AE6B, size 0x5B = 91 -> 0xDB) */
+		0x16,0x54,0xAE,0x6B, 0xDB,
+		/* TrackEntry #1: video (id AE, size 52 = 0x34 -> 0xB4) */
+		0xAE, 0xB4,
+		  0x83, 0x81, 0x01,                                     /* TrackType = 1 (video) (3B) */
+		  0x86, 0x90, 'V','_','M','P','E','G','H','/','I','S','O','/','H','E','V','C', /* CodecID (18B) */
+		  0x23,0xE3,0x83, 0x84, 0x02,0x7D,0x3E,0x4D,            /* DefaultDuration = 41708365 ns (~23.976fps) (8B) */
+		  0xE0, 0x88,                                           /* Video (10B) */
+		    0xB0, 0x82, 0x07,0x80,                              /* PixelWidth = 1920 */
+		    0xBA, 0x82, 0x04,0x38,                              /* PixelHeight = 1080 */
+		  0xEC, 0x8B, 0,0,0,0,0,0,0,0,0,0,0,                    /* Void 11B -> total 3+18+8+10+13 = 52B */
+		/* TrackEntry #2: audio (id AE, size 35 = 0x23 -> 0xA3) */
+		0xAE, 0xA3,
+		  0x83, 0x81, 0x02,                                     /* TrackType = 2 (audio) (3B) */
+		  0x86, 0x86, 'A','_','E','A','C','3',                  /* CodecID = A_EAC3 (8B) */
+		  0xE1, 0x89,                                           /* Audio (11B) */
+		    0xB5, 0x84, 0x47,0x3B,0x80,0x00,                    /* SamplingFrequency = 48000.0f */
+		    0x9F, 0x81, 0x06,                                   /* Channels = 6 */
+		  0xEC, 0x8B, 0,0,0,0,0,0,0,0,0,0,0,                    /* Void 11B -> total 3+8+11+13 = 35B */
+		/* Cluster (stop marker) */
+		0x1F,0x43,0xB6,0x75, 0x80
+	};
+	fp = fopen("test.mkv", "wb");
+	fwrite(mkv_valid, 1, sizeof(mkv_valid), fp);
+	fclose(fp);
+	memset(&vi, 0, sizeof(vi));
+	rc = avinfo("test.mkv", &vi);
+	unlink("test.mkv");
+	if (rc != 0 || vi.width != 1920 || vi.height != 1080 ||
+	    vi.fps < 23.9 || vi.fps > 24.0 ||
+	    strcmp(vi.fourcc, "HEVC") != 0 || strcmp(vi.vids, "H.265/HEVC") != 0 ||
+	    vi.hz != 48000 || vi.ch != 6 || strcmp(vi.audiotype, "EAC3") != 0)
+		ok = 0;
+
+	/* 2. Valid MP4 with moov AFTER mdat: 3840x2160 H264 25fps + 48000Hz 2ch AAC */
+	{
+		unsigned char ftyp_p[8] = {'i','s','o','m', 0,0,2,0};
+		unsigned char mdat_p[16];
+		unsigned char v_mdhd[24], v_hdlr[12], v_stsd[48], v_stts[16];
+		unsigned char a_mdhd[24], a_hdlr[12], a_stsd[48];
+		unsigned char v_stbl[160], v_minf[180], v_mdia[260], v_trak[280];
+		unsigned char a_stbl[100], a_minf[120], a_mdia[200], a_trak[220];
+		unsigned char moov_p[540], mp4[700];
+		size_t n, m, p = 0;
+
+		memset(mdat_p, 0, sizeof(mdat_p));
+		/* video track */
+		memset(v_mdhd, 0, sizeof(v_mdhd)); put_be32(v_mdhd + 12, 25000); /* timescale 25000 */
+		memset(v_hdlr, 0, sizeof(v_hdlr)); memcpy(v_hdlr + 8, "vide", 4);
+		memset(v_stsd, 0, sizeof(v_stsd));
+		put_be32(v_stsd + 4, 1); /* entry_count */
+		put_be32(v_stsd + 8, 40); memcpy(v_stsd + 12, "avc1", 4);
+		put_be16(v_stsd + 8 + 32, 3840); put_be16(v_stsd + 8 + 34, 2160);
+		memset(v_stts, 0, sizeof(v_stts));
+		put_be32(v_stts + 4, 1); put_be32(v_stts + 8, 100); put_be32(v_stts + 12, 1000); /* 25fps */
+		n = 0;
+		n += mk_box(v_stbl + n, "stsd", v_stsd, sizeof(v_stsd));
+		n += mk_box(v_stbl + n, "stts", v_stts, sizeof(v_stts));
+		n = mk_box(v_minf, "stbl", v_stbl, n);
+		m = 0;
+		m += mk_box(v_mdia + m, "mdhd", v_mdhd, sizeof(v_mdhd));
+		m += mk_box(v_mdia + m, "hdlr", v_hdlr, sizeof(v_hdlr));
+		m += mk_box(v_mdia + m, "minf", v_minf, n);
+		n = mk_box(v_trak, "mdia", v_mdia, m);
+
+		/* audio track */
+		memset(a_mdhd, 0, sizeof(a_mdhd)); put_be32(a_mdhd + 12, 48000);
+		memset(a_hdlr, 0, sizeof(a_hdlr)); memcpy(a_hdlr + 8, "soun", 4);
+		memset(a_stsd, 0, sizeof(a_stsd));
+		put_be32(a_stsd + 4, 1);
+		put_be32(a_stsd + 8, 40); memcpy(a_stsd + 12, "mp4a", 4);
+		put_be16(a_stsd + 8 + 24, 2);           /* 2ch */
+		put_be32(a_stsd + 8 + 32, 48000U << 16); /* 48000 Hz 16.16 */
+		m = mk_box(a_stbl, "stsd", a_stsd, sizeof(a_stsd));
+		m = mk_box(a_minf, "stbl", a_stbl, m);
+		{
+			size_t am = 0;
+			am += mk_box(a_mdia + am, "mdhd", a_mdhd, sizeof(a_mdhd));
+			am += mk_box(a_mdia + am, "hdlr", a_hdlr, sizeof(a_hdlr));
+			am += mk_box(a_mdia + am, "minf", a_minf, m);
+			m = mk_box(a_trak, "mdia", a_mdia, am);
+		}
+		{
+			size_t mp = 0;
+			mp += mk_box(moov_p + mp, "trak", v_trak, n);
+			mp += mk_box(moov_p + mp, "trak", a_trak, m);
+			p += mk_box(mp4 + p, "ftyp", ftyp_p, sizeof(ftyp_p));
+			p += mk_box(mp4 + p, "mdat", mdat_p, sizeof(mdat_p));
+			p += mk_box(mp4 + p, "moov", moov_p, mp);
+		}
+		fp = fopen("test.mp4", "wb");
+		fwrite(mp4, 1, p, fp);
+		fclose(fp);
+		memset(&vi, 0, sizeof(vi));
+		rc = avinfo("test.mp4", &vi);
+		unlink("test.mp4");
+		if (rc != 0 || vi.width != 3840 || vi.height != 2160 ||
+		    vi.fps < 24.9 || vi.fps > 25.1 ||
+		    strcmp(vi.fourcc, "H264") != 0 || strcmp(vi.vids, "H.264/AVC") != 0 ||
+		    vi.hz != 48000 || vi.ch != 2 || strcmp(vi.audiotype, "AAC") != 0)
+			ok = 0;
+	}
+
+	/* 3. Malformed/truncated MKV & MP4 must fail cleanly without leaks or crashes */
+	fd_before = dup(0);
+	if (fd_before >= 0) close(fd_before);
+	{
+		static const unsigned char bad_mkv[] = {
+			0x1A,0x45,0xDF,0xA3, 0x01,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
+			0x18,0x53,0x80,0x67, 0xFF, 0x16,0x54,0xAE,0x6B, 0xFF, 0xAE, 0xFF
+		};
+		static const unsigned char bad_mp4[] = {
+			0x00,0x00,0x00,0x01, 'f','t','y','p', 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF
+		};
+		fp = fopen("bad.mkv", "wb"); fwrite(bad_mkv, 1, sizeof(bad_mkv), fp); fclose(fp);
+		if (avinfo("bad.mkv", &vi) == 0) ok = 0;
+		unlink("bad.mkv");
+		fp = fopen("bad.mp4", "wb"); fwrite(bad_mp4, 1, sizeof(bad_mp4), fp); fclose(fp);
+		if (avinfo("bad.mp4", &vi) == 0) ok = 0;
+		unlink("bad.mp4");
+	}
+	fd_after = dup(0);
+	if (fd_after >= 0) close(fd_after);
+	if (fd_before < 0 || fd_after != fd_before)
+		ok = 0;
+
+	return check(ok, "avinfo() parses MKV/MP4 video+audio metadata and rejects corrupt inputs without leaks");
+}
+
 /* get_audio_header_start() / get_mpeg_audio_info(): short ID3v2, invalid synchsafe,
  * truncated Xing frame must not read uninitialized stack bytes or leak fds. */
 static int t_mp3hard(void)
@@ -911,6 +1067,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "extsub")) return t_extsub();
 	if (!strcmp(t, "avi")) return t_avi();
 	if (!strcmp(t, "avihard")) return t_avihard();
+	if (!strcmp(t, "mkvmp4")) return t_mkvmp4();
 	if (!strcmp(t, "mp3hard")) return t_mp3hard();
 	if (!strcmp(t, "indexfile")) return t_indexfile();
 	if (!strcmp(t, "racedataio")) return t_racedataio();

@@ -875,7 +875,8 @@ convert(struct VARS *raceI, struct USERINFO **userI, struct GROUPINFO **groupI, 
 				out_p += bappend(out_p, out_end, "%*.*f", val1, val2, raceI->avinfo.fps);
 				break;
 			case ';':
-				out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)raceI->avinfo.width/raceI->avinfo.height);
+				out_p += bappend(out_p, out_end, "%*.*f", val1, val2,
+				    raceI->avinfo.height > 0 ? (double)raceI->avinfo.width / raceI->avinfo.height : 0.0);
 				break;
 			case ':':
 				out_p += bappend(out_p, out_end, "%*s", val1, raceI->avinfo.vids);
