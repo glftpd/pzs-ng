@@ -432,6 +432,15 @@ namespace eval ::ngBot::plugin::Games {
 		set s [string trim $raw]
 		set platform ""
 
+		# Auto-detect scene release names even when called from !game (e.g.
+		# "Noble.Fates.Update.v1.0.4.9-GROUP" or "Hades-CODEX") while leaving
+		# normal hyphenated titles ("Half-Life", "Spider-Man 2") intact.
+		set cleanScene [string is true -strict $stripGroup]
+		if {!$cleanScene && [string first " " $s] == -1 &&
+		    ([regexp -- {[\._]} $s] || [regexp -- {-[A-Z0-9_]{2,}$} $s])} {
+			set cleanScene 1
+		}
+
 		# Detect console/OS platform hints before stripping tags
 		if {[regexp -nocase -- {(?:^|[\._\-\s])(PS5)(?:$|[\._\-\s])} $s]} {
 			set platform "ps5"
@@ -448,7 +457,7 @@ namespace eval ::ngBot::plugin::Games {
 		}
 
 		# Strip trailing scene group suffix (-GROUP) on release names
-		if {[string is true -strict $stripGroup]} {
+		if {$cleanScene} {
 			regsub -- {-[A-Za-z0-9_]+$} $s "" s
 		}
 
@@ -458,12 +467,63 @@ namespace eval ::ngBot::plugin::Games {
 		# Trim release tags (version, update, multi-lang, platform, repack, etc.)
 		# and anything trailing them on scene release names.
 		# Note: in Tcl regexes, \y is word boundary (not \b, which is backspace).
-		if {[string is true -strict $stripGroup]} {
-			regsub -nocase -- {\s+(?:v\d+(?:\s+\d+)*|Update|Hotfix|Crackfix|Fix|DLC|Unlocker|Patch|PROPER|REPACK|INTERNAL|READNFO|DIRFIX|NFOFIX|MULTI\d*|INCL|PS5|PS4|PS3|NSW|SWITCH|XBSX|XSX|XBOXONE|XONE|XB1|XBOX360|X360|XBOX|PC|ISO|GOG|LINUX|MACOS|OSX|RIP|DVD\d?|CD\d?|GERMAN|FRENCH|SPANISH|ITALIAN|POLISH|RUSSIAN|JAPANESE|CHINESE|KOREAN)(?:\s|$).*$} $s "" s
+		if {$cleanScene} {
+			regsub -nocase -- {\s+(?:v\d+(?:\s+\d+)*[a-z]?|Build|Update|Hotfix|Crackfix|CrackOnly|Fix|DLC|Unlocker|Trainer|Patch|PROPER|REPACK|INTERNAL|READNFO|DIRFIX|NFOFIX|MULTI\d*|INCL|PS5|PS4|PS3|NSW|SWITCH|NSP|XCI|PKG|XBSX|XSX|XBOXONE|XONE|XB1|XBOX360|X360|XBOX|PC|ISO|GOG|LINUX|MACOS|OSX|RIP|DVD\d?|CD\d?|GERMAN|FRENCH|SPANISH|ITALIAN|POLISH|RUSSIAN|JAPANESE|CHINESE|KOREAN)(?:\s|$).*$} $s "" s
 		}
 
 		regsub -all -- {\s+} [string trim $s] " " s
 		return [list $s $platform]
+	}
+
+	proc _NormWords {s} {
+		set s [string tolower $s]
+		regsub -all -- {[^a-z0-9]+} $s " " s
+		set out [list]
+		foreach w [split [string trim $s] " "] {
+			if {$w ne ""} { lappend out $w }
+		}
+		return $out
+	}
+
+	proc PickBestResult {query items} {
+		variable ns
+		set qwords [${ns}::_NormWords $query]
+		set qnorm [join $qwords " "]
+		if {$qnorm eq ""} {
+			return [lindex $items 0]
+		}
+		set qlen [llength $qwords]
+		set best ""
+		set bestScore -1
+		foreach it $items {
+			set name [${ns}::DictGet $it name]
+			set nwords [${ns}::_NormWords $name]
+			set nnorm [join $nwords " "]
+			if {$nnorm eq ""} { continue }
+			if {$nnorm eq $qnorm} {
+				return $it
+			}
+			set matched 0
+			foreach qw $qwords {
+				if {[lsearch -exact $nwords $qw] != -1} {
+					incr matched
+				}
+			}
+			# Require at least half of query tokens to match (reject unrelated fuzzy hits)
+			if {$matched == 0 || ($matched * 2) < $qlen} {
+				continue
+			}
+			set extra [expr {abs([llength $nwords] - $matched)}]
+			set score [expr {$matched * 100 - $extra * 5}]
+			if {[string first $qnorm $nnorm] == 0} {
+				incr score 50
+			}
+			if {$score > $bestScore} {
+				set bestScore $score
+				set best $it
+			}
+		}
+		return $best
 	}
 
 	proc SanitizeText {text {maxLen 0}} {
@@ -509,7 +569,7 @@ namespace eval ::ngBot::plugin::Games {
 			} cerr]} {
 				return -code error "Connection error"
 			}
-			return $body
+			return [encoding convertfrom utf-8 $body]
 		}
 
 		if {![info exists games(_http_ready)]} {
@@ -518,7 +578,7 @@ namespace eval ::ngBot::plugin::Games {
 			set games(_http_ready) 1
 		}
 
-		if {[catch {::http::geturl $uri -timeout $games(timeout)} token]} {
+		if {[catch {::http::geturl $uri -binary 1 -timeout $games(timeout)} token]} {
 			return -code error "Connection error"
 		}
 
@@ -532,7 +592,7 @@ namespace eval ::ngBot::plugin::Games {
 		if {[llength [info commands ::http::ncode]]} {
 			catch {set ncode [::http::ncode $token]}
 		}
-		set data [::http::data $token]
+		set data [encoding convertfrom utf-8 [::http::data $token]]
 		::http::cleanup $token
 
 		if {$ncode >= 400} {
@@ -558,13 +618,9 @@ namespace eval ::ngBot::plugin::Games {
 			return -code error "No results found on Steam for \"$query\""
 		}
 
-		set best [lindex $items 0]
-		set qlow [string tolower $query]
-		foreach it $items {
-			if {[string tolower [${ns}::DictGet $it name]] eq $qlow} {
-				set best $it
-				break
-			}
+		set best [${ns}::PickBestResult $query $items]
+		if {$best eq ""} {
+			return -code error "No relevant match found on Steam for \"$query\""
 		}
 
 		set appid [${ns}::DictGet $best id]
@@ -654,13 +710,9 @@ namespace eval ::ngBot::plugin::Games {
 			return -code error "No results found on RAWG for \"$query\""
 		}
 
-		set best [lindex $results 0]
-		set qlow [string tolower $query]
-		foreach r $results {
-			if {[string tolower [${ns}::DictGet $r name]] eq $qlow} {
-				set best $r
-				break
-			}
+		set best [${ns}::PickBestResult $query $results]
+		if {$best eq ""} {
+			return -code error "No relevant match found on RAWG for \"$query\""
 		}
 
 		set gid [${ns}::DictGet $best id]

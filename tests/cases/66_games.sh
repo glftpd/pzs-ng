@@ -73,6 +73,10 @@ set c2 [::ngBot::plugin::Games::CleanReleaseName "Super.Mario.Bros.Wonder.NSW-VE
 check "CleanReleaseName detects Nintendo Switch platform hint" [expr {[lindex $c2 0] eq "Super Mario Bros Wonder" && [lindex $c2 1] eq "switch"}] $c2
 set c3 [::ngBot::plugin::Games::CleanReleaseName "God.of.War.Ragnarok.PS5-DUPLEX" true]
 check "CleanReleaseName detects PS5 platform hint" [expr {[lindex $c3 0] eq "God of War Ragnarok" && [lindex $c3 1] eq "ps5"}] $c3
+set c4 [::ngBot::plugin::Games::CleanReleaseName "Noble.Fates.Update.v1.0.4.9-GROUP" false]
+check "CleanReleaseName cleans scene release names passed to !game trigger" [expr {[lindex $c4 0] eq "Noble Fates" && [lindex $c4 1] eq ""}] $c4
+set c5 [::ngBot::plugin::Games::CleanReleaseName "Half-Life" false]
+check "CleanReleaseName preserves normal hyphenated game titles in !game" [expr {[lindex $c5 0] eq "Half-Life"}] $c5
 
 # 3. Steam Store API lookup (search + appdetails)
 set steam_search {{"total":1,"items":[{"id":1091500,"name":"Cyberpunk 2077"}]}}
@@ -116,11 +120,20 @@ check "Auto provider prioritizes RAWG with platform=187 for PS5 releases when ke
 	[string first "platforms=187" [lindex $::http::urls 0]] != -1
 }] [array get g]
 
-# 6. Auto fallback: Steam returns empty -> falls back to RAWG
-set ::http::replies [list {{"total":0,"items":[]}} $rawg_search $rawg_detail]
+# 6. Auto fallback: Steam returns empty -> falls back to RAWG; unrelated fuzzy hits rejected
+set fb_search {{"results":[{"id":58175,"name":"Fallback Game"}]}}
+set fb_desc_utf8 [encoding convertto utf-8 "Portugu\u00eas: Voc\u00ea \u00e9 um her\u00f3i."]
+set fb_detail [string map [list __DESC__ $fb_desc_utf8] {{"id":58175,"slug":"fallback-game","name":"Fallback Game","released":"2022-11-09","metacritic":90,"rating":4.5,"genres":[{"name":"Action"}],"platforms":[{"platform":{"name":"PC"}}],"developers":[{"name":"Dev"}],"publishers":[{"name":"Pub"}],"esrb_rating":{"name":"Teen"},"description_raw":"__DESC__"}}]
+set ::http::replies [list {{"total":0,"items":[]}} $fb_search $fb_detail]
 array unset g
 array set g [::ngBot::plugin::Games::LookupGame "Fallback Game"]
-check "Auto provider falls back from Steam to RAWG when Steam has no match" [expr {$g(source) eq "RAWG" && $g(id) == 58175}]
+check "Auto provider falls back from Steam to RAWG and decodes UTF-8 JSON" [expr {
+	$g(source) eq "RAWG" && $g(id) == 58175 &&
+	$g(description) eq "Portugu\u00eas: Voc\u00ea \u00e9 um her\u00f3i."
+}] [array get g]
+set ::http::replies [list {{"total":0,"items":[]}} {{"results":[{"id":999,"name":"Experiment 9-0"}]}}]
+set rc_bad [catch {::ngBot::plugin::Games::LookupGame "Noble Fates"} err_bad]
+check "Unrelated fuzzy search hit (Experiment 9-0 for Noble Fates) is rejected" [expr {$rc_bad != 0}] $err_bad
 
 # 7. LogEvent routes through ng_format + sndall (Blow.tcl compatible) & skips ignored subdirs
 set ::sent_all [list]
