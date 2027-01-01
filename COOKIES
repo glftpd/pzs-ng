@@ -19,6 +19,7 @@
  %k  = total kilobytes uploaded
  %P  = total kilobytes in rejected files
  %m  = total megabytes uploaded
+ %!  = total size uploaded, auto-scaled with unit (B/KB/MB/GB/TB; supports width/precision e.g. %.1!, %10.1!)
  %O  = total megabytes in rejected files
  %n  = name of current file
  %p  = percent of files uploaded (uploaded files / totalfiles * 100)
@@ -127,6 +128,7 @@
  %b  = total bytes uploaded
  %k  = total kilobytes uploaded
  %m  = total megabytes uploaded
+ %!  = total size uploaded, auto-scaled with unit (B/KB/MB/GB/TB; supports width/precision e.g. %.1!, %10.1!)
  %p  = percent uploaded
  %s  = speed (kb/sec)
  %%  = % char

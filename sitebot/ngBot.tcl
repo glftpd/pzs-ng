@@ -651,6 +651,12 @@ namespace eval ::ngBot {
 						set item [${ns}::replacevar $item $vname [${ns}::format_speed $value $section]]
 					} else {
 						set item [${ns}::replacevar $item $vname $value]
+						if {[string match "*mbytes" $vname]} {
+							set sname "[string range $vname 0 end-6]size"
+							if {[string first $sname $item] != -1 && [lsearch -exact $vari $sname] == -1} {
+								set item [${ns}::replacevar $item $sname [${ns}::format_mb $value $section]]
+							}
+						}
 					}
 					incr cnt2
 					if {$cnt2 >= $nfields} {
@@ -673,6 +679,12 @@ namespace eval ::ngBot {
 					set output [${ns}::replacevar $output $vari [${ns}::format_speed [lindex $line $cnt] $section]]
 				} else {
 					set output [${ns}::replacevar $output $vari [lindex $line $cnt]]
+					if {[string match "*mbytes" $vari]} {
+						set sname "[string range $vari 0 end-6]size"
+						if {[string first $sname $output] != -1 && [lsearch -exact $vars $sname] == -1} {
+							set output [${ns}::replacevar $output $sname [${ns}::format_mb [lindex $line $cnt] $section]]
+						}
+					}
 				}
 			}
 			incr cnt
@@ -711,6 +723,63 @@ namespace eval ::ngBot {
 			} elseif {[istrue $round]} {break}
 		}
 		return [format "%.*f%s" $dec $amount $unit]
+	}
+
+	proc format_mb {value section} {
+		variable ns
+		variable theme
+		variable sizemeasure
+		variable sizethreshold
+
+		if {![string is double -strict $value]} {
+			return $value
+		}
+
+		set mode "auto"
+		if {[info exists sizemeasure]} {
+			set mode [string tolower $sizemeasure]
+		}
+		set thresh 1024.0
+		if {[info exists sizethreshold] && [string is double -strict $sizethreshold] && $sizethreshold > 0} {
+			set thresh [expr {double($sizethreshold)}]
+		}
+
+		switch -exact -- $mode {
+			"mb" {
+				set val [format "%.1f" $value]
+				set tkey "SIZE_MB"
+			}
+			"gb" {
+				set val [format "%.2f" [expr {$value / $thresh}]]
+				set tkey "SIZE_GB"
+			}
+			"tb" {
+				set val [format "%.2f" [expr {$value / ($thresh * $thresh)}]]
+				set tkey "SIZE_TB"
+			}
+			"disabled" {
+				return $value
+			}
+			default {
+				if {abs($value) >= ($thresh * $thresh)} {
+					set val [format "%.2f" [expr {$value / ($thresh * $thresh)}]]
+					set tkey "SIZE_TB"
+				} elseif {abs($value) >= $thresh} {
+					set val [format "%.2f" [expr {$value / $thresh}]]
+					set tkey "SIZE_GB"
+				} else {
+					set val [format "%.1f" $value]
+					set tkey "SIZE_MB"
+				}
+			}
+		}
+
+		if {[info exists theme($tkey)]} {
+			set type $theme($tkey)
+		} else {
+			set type "\002%value\002[string range $tkey 5 end]"
+		}
+		return [${ns}::themereplace [${ns}::replacevar $type "%value" $val] $section]
 	}
 
 	proc format_speed {value section} {
@@ -1454,6 +1523,9 @@ namespace eval ::ngBot {
 				set random($name) [${ns}::themereplace_startup $random($name)]
 			}
 		}
+		if {![info exists theme(SIZE_MB)]} {set theme(SIZE_MB) "%b{%value}MB"}
+		if {![info exists theme(SIZE_GB)]} {set theme(SIZE_GB) "%b{%value}GB"}
+		if {![info exists theme(SIZE_TB)]} {set theme(SIZE_TB) "%b{%value}TB"}
 		foreach name [array names announce] {set announce($name) [${ns}::themereplace_startup $announce($name)]}
 		foreach name [array names theme] {set theme($name) [${ns}::themereplace_startup $theme($name)]}
 		foreach name [array names theme_fakes] {set theme_fakes($name) [${ns}::themereplace_startup $theme_fakes($name)]}

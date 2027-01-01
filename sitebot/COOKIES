@@ -4,6 +4,11 @@ Quickreference of cookies:
 ## Read %u_ as 'User'
 ## Read %g_ as 'Group'
 ## Read %t_ as 'Total'
+## Note: every *_mbytes cookie (e.g. %t_mbytes, %u_racer_mbytes, %g_racer_mbytes,
+## %u_leader_mbytes, %mbytes) also provides an auto-scaled *_size sibling
+## (e.g. %t_size, %u_racer_size, %g_racer_size, %u_leader_size, %size; and %hsize
+## in NUKEES) formatted with MB/GB/TB via sizemeasure/sizethreshold and optional
+## SIZE_MB/SIZE_GB/SIZE_TB theme settings. Legacy *_mbytes remain raw numeric MB.
 
 # ADDIP:
 %u_siteop, %u_ip, %u_name

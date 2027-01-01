@@ -555,6 +555,34 @@ set ::ngBot::mainchan "#main"
 set rc_fs [catch {::ngBot::format_speed "" TEST} fs_out]
 check "format_speed handles empty speed without error" [expr {$rc_fs == 0 && $fs_out eq ""}]
 
+# format_mb and *_size sibling cookies (auto MB/GB/TB, backwards-compatible *_mbytes)
+set ::ngBot::sizemeasure "auto"
+set ::ngBot::sizethreshold 1024
+check "format_mb auto keeps <1024 MB in MB" [expr {[::ngBot::format_mb 512 TEST] eq "\002512.0\002MB"}]
+check "format_mb auto promotes >=1024 MB to GB" [expr {[::ngBot::format_mb 51200 TEST] eq "\00250.00\002GB"}]
+check "format_mb auto promotes >=1024*1024 MB to TB" [expr {[::ngBot::format_mb 1572864 TEST] eq "\0021.50\002TB"}]
+check "format_mb passes non-numeric values unchanged" [expr {[::ngBot::format_mb "N/A" TEST] eq "N/A"}]
+set ::ngBot::sizemeasure "gb"
+check "format_mb gb forces GB unit" [expr {[::ngBot::format_mb 512 TEST] eq "\0020.50\002GB"}]
+set ::ngBot::sizemeasure "disabled"
+check "format_mb disabled returns raw value" [expr {[::ngBot::format_mb 51200 TEST] eq "51200"}]
+set ::ngBot::sizemeasure "auto"
+
+set ::ngBot::variables(TEST_SZ) "%pf %t_mbytes {%u_racer_name %u_racer_mbytes}"
+set ::ngBot::announce(TEST_SZ) "%t_mbytesMB|%t_size|%loop1"
+set ::ngBot::announce(TEST_SZ_LOOP1) "%u_racer_name:%u_racer_mbytesMB/%u_racer_size%splitter"
+set sz_out [::ngBot::ng_format TEST_SZ TEST [list "/site/x/Rel" 51200 [list alice 2048 bob 512]]]
+check "ng_format keeps *_mbytes raw and auto-scales *_size in body and %loop" \
+	[expr {[string first "51200MB|\00250.00\002GB|alice:2048MB/\0022.00\002GB, bob:512MB/\002512.0\002MB" $sz_out] != -1}]
+
+# NUKEES %hsize auto-scales while legacy %size stays raw MB
+set old_nukees $::ngBot::announce(NUKEES)
+set ::ngBot::announce(NUKEES) "%u_name %size|%hsize"
+set ::sent {}
+feed 0 "$date NUKE: \"/site/x/BigNuke\" \"op\" \"3\" \"bad\" \"alice 2097152\""
+set ::ngBot::announce(NUKEES) $old_nukees
+check "NUKEES preserves raw %size and auto-scales %hsize" [sent "*alice 2048.0|\0022.00\002GB*"]
+
 proc msginvite {argv} { set ::sent {}; set ::logged {}; ::ngBot::module::glftpd::cmd_invite nick u@h * $argv }
 msginvite "boss pw"
 check "!invite lets a siteop into a private channel" [expr {[sent "INVITE nick #main"] && [sent "INVITE nick #STAFF"]}]

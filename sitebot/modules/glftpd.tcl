@@ -219,6 +219,9 @@ namespace eval ::ngBot::module::glftpd {
 				set nukee $announce(NUKEES)
 				set nukee [${np}::replacevar $nukee "%u_name" [lindex $entry 0]]
 				set nukee [${np}::replacevar $nukee "%size" $mb]
+				if {[string first "%hsize" $nukee] != -1} {
+					set nukee [${np}::replacevar $nukee "%hsize" [${np}::format_mb [expr {[lindex $entry 1] / 1024.0}] $nuke(SECTION)]]
+				}
 				append nuke(NUKEE) $nukee $theme(SPLITTER)
 			}
 		}
@@ -445,6 +448,9 @@ namespace eval ::ngBot::module::glftpd {
 			set output [${np}::replacevar $output "%g_name" $group]
 			set output [${np}::replacevar $output "%files" $files]
 			set output [${np}::replacevar $output "%mbytes" [format "%.1f" [expr {$kbytes / 1024.0}]]]
+			if {[string first "%size" $output] != -1} {
+				set output [${np}::replacevar $output "%size" [${np}::format_mb [expr {$kbytes / 1024.0}] "NEW"]]
+			}
 			set output [${np}::replacepath $output $sectionpath $dirpath]
 			${np}::sndone $rcvr [${np}::replacebasic $output "NEW"]
 		}
@@ -516,6 +522,9 @@ namespace eval ::ngBot::module::glftpd {
 			set output [${np}::replacevar $output "%multiplier" $multiplier]
 			set output [${np}::replacevar $output "%reason" $reason]
 			set output [${np}::replacevar $output "%mbytes" [format "%.1f" [expr {$kbytes / 1024.0}]]]
+			if {[string first "%size" $output] != -1} {
+				set output [${np}::replacevar $output "%size" [${np}::format_mb [expr {$kbytes / 1024.0}] $type]]
+			}
 			set output [${np}::replacepath $output $sectionpath $dirpath]
 			${np}::sndone $rcvr [${np}::replacebasic $output $type]
 		}
@@ -586,6 +595,9 @@ namespace eval ::ngBot::module::glftpd {
 			set output [${np}::replacevar $output "%g_name" $group]
 			set output [${np}::replacevar $output "%files" $files]
 			set output [${np}::replacevar $output "%mbytes" [format "%.1f" [expr {$kbytes / 1024.0}]]]
+			if {[string first "%size" $output] != -1} {
+				set output [${np}::replacevar $output "%size" [${np}::format_mb [expr {$kbytes / 1024.0}] "SEARCH"]]
+			}
 			set output [${np}::replacepath $output "/site/*" $dirpath]
 			${np}::sndone $rcvr [${np}::replacebasic $output "SEARCH"]
 		}

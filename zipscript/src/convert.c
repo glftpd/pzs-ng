@@ -42,6 +42,29 @@ hms(char *ttime, double secs)
 	return ttime;
 }
 
+static void
+format_human_size(char *buf, size_t bufsz, unsigned long long bytes, int prec)
+{
+	double		hsize = (double)bytes;
+	const char	*hunit = "B";
+	int		hprec = (prec >= 0 ? (prec > 12 ? 12 : prec) : 2);
+
+	if (hsize >= 1024.0 * 1024.0 * 1024.0 * 1024.0) {
+		hsize /= 1024.0 * 1024.0 * 1024.0 * 1024.0;
+		hunit = "TB";
+	} else if (hsize >= 1024.0 * 1024.0 * 1024.0) {
+		hsize /= 1024.0 * 1024.0 * 1024.0;
+		hunit = "GB";
+	} else if (hsize >= 1024.0 * 1024.0) {
+		hsize /= 1024.0 * 1024.0;
+		hunit = "MB";
+	} else if (hsize >= 1024.0) {
+		hsize /= 1024.0;
+		hunit = "KB";
+	}
+	snprintf(buf, bufsz, "%.*f %s", hprec, hsize, hunit);
+}
+
 
 
 /*
@@ -132,6 +155,14 @@ convert_user(struct VARS *raceI, struct USERINFO *userI, struct GROUPINFO **grou
 					break;
 				case 'm':
 					out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)((userI->bytes >> 10) / 1024.));
+					break;
+				case '!':
+				{
+					char hbuf[64];
+					format_human_size(hbuf, sizeof(hbuf),
+					    userI->bytes > 0 ? (unsigned long long)userI->bytes : 0ULL, val2);
+					out_p += bappend(out_p, out_end, "%*s", val1, hbuf);
+				}
 					break;
 				case 'p':
 					out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)(userI->bytes * 100. / raceI->total.size));
@@ -261,6 +292,14 @@ convert_group(struct VARS *raceI, struct GROUPINFO *groupI, char *instr, short i
 				break;
 			case 'm':
 				out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)((groupI->bytes >> 10) / 1024.));
+				break;
+			case '!':
+			{
+				char hbuf[64];
+				format_human_size(hbuf, sizeof(hbuf),
+				    groupI->bytes > 0 ? (unsigned long long)groupI->bytes : 0ULL, val2);
+				out_p += bappend(out_p, out_end, "%*s", val1, hbuf);
+			}
 				break;
 			case 'p':
 				out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)(groupI->bytes * 100.0 / raceI->total.size));
@@ -672,6 +711,14 @@ convert(struct VARS *raceI, struct USERINFO **userI, struct GROUPINFO **groupI, 
 				break;
 			case 'm':
 				out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)((raceI->total.size >> 10) / 1024.));
+				break;
+			case '!':
+			{
+				char hbuf[64];
+				format_human_size(hbuf, sizeof(hbuf),
+				    raceI->total.size > 0 ? (unsigned long long)raceI->total.size : 0ULL, val2);
+				out_p += bappend(out_p, out_end, "%*s", val1, hbuf);
+			}
 				break;
 			case 'N':
 				out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)((raceI->total.size >> 10) * 1024. / 1000. /1000.));

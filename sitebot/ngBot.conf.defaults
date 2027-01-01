@@ -197,6 +197,20 @@ set speedmeasure        "autobyte"
 # Threshold used on auto-setting, to move from on to the other. (normally is 1000 or 1024)
 set speedthreshold      1024
 
+# Size unit conversions (used by auto-scaled *_size cookies such as %t_size,
+# %u_racer_size, %g_racer_size, %u_leader_size, %size, and %hsize in NUKEES;
+# legacy *_mbytes cookies remain raw numeric MB for backwards compatibility):
+#
+#     auto - Convert to most appropriate unit (MB / GB / TB)
+#       mb - Always format in MB
+#       gb - Always format in GB
+#       tb - Always format in TB
+# disabled - No conversion (raw MB value)
+set sizemeasure         "auto"
+
+# Threshold (in MB) used on auto-setting to move to the next unit (1000 or 1024)
+set sizethreshold       1024
+
 # During !idlers what is the minimum amount of seconds for a user to be shown as idle,
 # set to 0 to show all users who are not currently upload/downloading (may be a lot).
 set minidletime         15

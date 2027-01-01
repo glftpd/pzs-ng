@@ -853,6 +853,46 @@ cleanup:
 	return ok ? 0 : 1;
 }
 
+/* convert()/convert_user()/convert_group(): dynamic size cookie %! (B/KB/MB/GB/TB) */
+static int t_convhsize(void)
+{
+	static struct VARS v;
+	static struct USERINFO u, *ui[1];
+	static struct GROUPINFO g, *gi[1];
+	int ok = 1;
+
+	memset(&v, 0, sizeof(v));
+	memset(&u, 0, sizeof(u));
+	memset(&g, 0, sizeof(g));
+	ui[0] = &u;
+	gi[0] = &g;
+	strlcpy(u.name, "alice", sizeof(u.name));
+	strlcpy(g.name, "GRP", sizeof(g.name));
+
+	v.total.size = 0;
+	ok &= !strcmp(convert(&v, ui, gi, "%!"), "0.00 B");
+	v.total.size = 512;
+	ok &= !strcmp(convert(&v, ui, gi, "%!"), "512.00 B");
+	v.total.size = 4096;
+	ok &= !strcmp(convert(&v, ui, gi, "%.0!"), "4 KB");
+	v.total.size = (off_t)700 * 1024 * 1024;
+	ok &= !strcmp(convert(&v, ui, gi, "%.1!"), "700.0 MB");
+	v.total.size = (off_t)50 * 1024 * 1024 * 1024;
+	ok &= !strcmp(convert(&v, ui, gi, "%.1!"), "50.0 GB");
+	ok &= !strcmp(convert(&v, ui, gi, "%10.1!"), "   50.0 GB");
+	ok &= !strcmp(convert(&v, ui, gi, "%-10.1!"), "50.0 GB   ");
+	ok &= !strcmp(convert(&v, ui, gi, "%.0m"), "51200");
+	v.total.size = (off_t)1536 * 1024 * 1024 * 1024;
+	ok &= !strcmp(convert(&v, ui, gi, "%!"), "1.50 TB");
+	ok &= (strlen(convert(&v, ui, gi, "%.99!")) < 32);
+
+	u.bytes = (unsigned long long)1610612736ULL;
+	g.bytes = (unsigned long long)53687091200ULL;
+	ok &= !strcmp(convert_user(&v, &u, gi, "%.2!", 0), "1.50 GB");
+	ok &= !strcmp(convert_group(&v, &g, "%9.1!", 0), "  50.0 GB");
+	return check(ok, "convert()/convert_user()/convert_group() %! scales B/KB/MB/GB/TB with width/precision");
+}
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -883,6 +923,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "mirror")) return t_mirror();
 	if (!strcmp(t, "convpct")) return t_convpct();
 	if (!strcmp(t, "convbytes")) return t_convbytes();
+	if (!strcmp(t, "convhsize")) return t_convhsize();
 	if (!strcmp(t, "unzipok")) return t_unzipok();
 	fprintf(stderr, "unknown test %s\n", t);
 	return 2;
