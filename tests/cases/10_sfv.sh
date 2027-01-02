@@ -47,6 +47,13 @@ d4=$(mkrel test Hard.Release-GRP)
 ln "$WORK/victim" "$d4/release.sfv"
 run_zs release.sfv "$d4" 0 >/dev/null 2>&1
 ok "cmp -s '$WORK/victim' '$WORK/victim.orig'" "hardlinked .sfv: shared inode not rewritten"
+# a .tmpsfv that could not be written in full (disk full, quota; here a 4 KiB file size
+# limit, with SIGXFSZ ignored so that write() fails) must not replace the .sfv
+d5=$(mkrel test Full.Release-GRP)
+for n in $(seq 1000 1399); do printf 'file.%s DEADBEEF\r\n' "$n"; done > "$d5/release.sfv"
+cp "$d5/release.sfv" "$WORK/full.orig"
+( trap '' XFSZ; ulimit -f 4; run_zs release.sfv "$d5" 0 ) >/dev/null 2>&1
+ok "cmp -s '$d5/release.sfv' '$WORK/full.orig' && [ ! -e '$d5/.tmpsfv' ]" "short write while cleaning: .sfv left as uploaded"
 
 # >= 4 GiB file: duration must use the full 64-bit size, not (unsigned int)size
 d3=$(mkrel test Large.File-GRP)

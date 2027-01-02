@@ -1109,12 +1109,15 @@ END:
 		 * on it (fluffer stamps the owner xattr through that fd after we
 		 * return) and any xattrs already on it must stay.
 		 * Only ever write to the very file we parsed: no symlink, no
-		 * hardlinked or swapped-in inode - else leave the sfv uncleaned. */
+		 * hardlinked or swapped-in inode - else leave the sfv uncleaned.
+		 * The same if .tmpsfv is incomplete (disk full, quota). */
 		int	srcfd;
 		ssize_t	n;
 		struct stat	sin, sout;
 
-		if ((srcfd = open(source, O_WRONLY | O_NOFOLLOW)) == -1) {
+		if (fflush(tmpfp) != 0 || ferror(tmpfp)) {
+			d_log("copysfv: could not write all of .tmpsfv - sfv left uncleaned\n");
+		} else if ((srcfd = open(source, O_WRONLY | O_NOFOLLOW)) == -1) {
 			d_log("copysfv: open(%s): %s - sfv left uncleaned\n", source, strerror(errno));
 		} else if (fstat(fileno(insfv), &sin) == -1 || fstat(srcfd, &sout) == -1 ||
 			   !S_ISREG(sout.st_mode) || sout.st_nlink != 1 ||
@@ -1123,7 +1126,6 @@ END:
 			d_log("copysfv: %s is not a plain single-link file (or changed) - sfv left uncleaned\n", source);
 			close(srcfd);
 		} else {
-			fflush(tmpfp);
 			lseek(tmpfd, 0, SEEK_SET);
 			while ((n = read(tmpfd, fbuf, sizeof(fbuf))) > 0)
 				if (write(srcfd, fbuf, n) != n) {
