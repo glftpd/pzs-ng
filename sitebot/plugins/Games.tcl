@@ -44,8 +44,8 @@ namespace eval ::ngBot::plugin::Games {
 	#variable np ""
 	##
 	## Provider selection:
-	##   auto  - Use Steam first (or RAWG first for console releases when rawg_apikey is set),
-	##           falling back to the other provider if no match is found.
+	##   auto  - Use RAWG first when rawg_apikey is set, falling back to Steam if no match
+	##           is found. Without a key, use Steam only.
 	##   steam - Use Steam Store API only (no API key required).
 	##   rawg  - Use RAWG API only (requires rawg_apikey).
 	set games(provider) "auto"
@@ -910,10 +910,8 @@ namespace eval ::ngBot::plugin::Games {
 			"steam" { set order [list steam] }
 			"rawg"  { set order [list rawg] }
 			default {
-				if {$platform ne "" && $games(rawg_apikey) ne ""} {
+				if {$games(rawg_apikey) ne ""} {
 					set order [list rawg steam]
-				} elseif {$games(rawg_apikey) ne ""} {
-					set order [list steam rawg]
 				} else {
 					set order [list steam]
 				}

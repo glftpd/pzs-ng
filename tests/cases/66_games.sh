@@ -151,27 +151,30 @@ check "Auto provider prioritizes RAWG with platform=187 for PS5 releases when ke
 	[string first "search_precise=true" [lindex $::http::urls 0]] != -1
 }] [array get g]
 
-# 6. Auto fallback: Steam returns empty -> falls back to RAWG (with matching title)
+# 6. With a key RAWG is asked first for PC titles too, and Steam is not asked when it matches
 set fb_search {{"results":[{"id":99999,"name":"Fallback Game"}]}}
 set fb_detail {{"id":99999,"slug":"fallback-game","name":"Fallback Game","released":"2024-01-01","metacritic":80,"rating":4.2,"genres":[{"name":"Indie"}],"platforms":[{"platform":{"name":"PC"}}],"developers":[{"name":"Dev"}],"publishers":[{"name":"Pub"}],"esrb_rating":null,"description_raw":"A valid fallback game."}}
-set ::http::replies [list {{"total":0,"items":[]}} $fb_search $fb_detail]
+set ::http::replies [list $fb_search $fb_detail]
+set ::http::urls [list]
 array unset g
 array set g [::ngBot::plugin::Games::LookupGame "Fallback Game"]
-check "Auto provider falls back from Steam to RAWG when Steam has no match" [expr {$g(source) eq "RAWG" && $g(id) == 99999}]
+check "Auto provider asks RAWG first for PC titles when key is set" [expr {
+	$g(source) eq "RAWG" && $g(id) == 99999 && [lsearch -glob $::http::urls "*steampowered*"] == -1
+}] [list [array get g] $::http::urls]
 
 set fb_desc_utf8 [encoding convertto utf-8 "Portugu\u00eas: Voc\u00ea \u00e9 um her\u00f3i."]
 set fb_search [string map {"Fallback Game" "Fallback Story"} $fb_search]
 set fb_detail [string map [list "A valid fallback game." $fb_desc_utf8 "Fallback Game" "Fallback Story"] $fb_detail]
-set ::http::replies [list {{"total":0,"items":[]}} $fb_search $fb_detail]
+set ::http::replies [list $fb_search $fb_detail]
 array unset g
 array set g [::ngBot::plugin::Games::LookupGame "Fallback Story"]
-check "RAWG fallback decodes UTF-8 JSON and keeps a description with no English part" [expr {
+check "RAWG lookup decodes UTF-8 JSON and keeps a description with no English part" [expr {
 	$g(source) eq "RAWG" && $g(description) eq "Portugu\u00eas: Voc\u00ea \u00e9 um her\u00f3i."
 }] [array get g]
 
 # 6b. Relevance filter rejects unrelated results (e.g. Noble Fates must not match Experiment 9-0)
 set bogus_rawg {{"results":[{"id":632000,"name":"Experiment 9-0"}]}}
-set ::http::replies [list {{"total":0,"items":[]}} $bogus_rawg $bogus_rawg]
+set ::http::replies [list $bogus_rawg $bogus_rawg {{"total":0,"items":[]}}]
 set rc_bogus [catch {::ngBot::plugin::Games::LookupGame "Noble Fates"} err_bogus]
 check "Relevance filter rejects unrelated fuzzy match like Experiment 9-0" [expr {$rc_bogus != 0}] $err_bogus
 
@@ -179,7 +182,7 @@ check "Relevance filter rejects unrelated fuzzy match like Experiment 9-0" [expr
 set utf8_str [subst -nocommands -novariables {{"id":777,"slug":"bilingual-game","name":"Bilingual Game","released":"2023-05-01","metacritic":null,"rating":0,"genres":[{"name":"Action"}],"platforms":[{"platform":{"name":"PC"}}],"developers":[],"publishers":[],"esrb_rating":null,"description_raw":"Portugu\u00eas: Sinopse: Voc\u00ea \u00e9 um experimento.\\nEnglish: Synopsis: You are an experiment escaping the lab."}}]
 set utf8_json [encoding convertto utf-8 $utf8_str]
 set bi_search [encoding convertto utf-8 {{"results":[{"id":777,"name":"Bilingual Game"}]}}]
-set ::http::replies [list {{"total":0,"items":[]}} $bi_search $utf8_json]
+set ::http::replies [list $bi_search $utf8_json]
 array unset g
 array set g [::ngBot::plugin::Games::LookupGame "Bilingual Game"]
 check "UTF-8 bytes decode cleanly and ExtractEnglishText selects English synopsis" [expr {
@@ -211,15 +214,16 @@ foreach {query names want} {
 }
 check "PickBestMatch rejects partial-word and wrong-sequel matches" [expr {[llength $bad] == 0}] $bad
 
-# 6d. !game trigger cleans scene release name before querying Steam
+# 6d. !game trigger cleans scene release name; RAWG has no match -> falls back to Steam
 set nf_search {{"total":1,"items":[{"id":1769420,"name":"Noble Fates"}]}}
 set nf_detail {{"1769420":{"success":true,"data":{"name":"Noble Fates","steam_appid":1769420,"is_free":false,"short_description":"Lead your kingdom of mortals in a fantasy world.","developers":["Xobermon, LLC"],"publishers":["Xobermon, LLC"],"platforms":{"windows":true,"mac":false,"linux":false},"genres":[{"description":"Indie"},{"description":"RPG"},{"description":"Simulation"},{"description":"Strategy"}],"release_date":{"date":"Dec 14, 2021"},"price_overview":{"final_formatted":"$24.99"}}}}}
-set ::http::replies [list $nf_search $nf_detail]
+set ::http::replies [list {{"results":[]}} {{"results":[]}} $nf_search $nf_detail]
 set ::http::urls [list]
 set ::sent_one [list]
 ::ngBot::plugin::Games::Trigger teqnodude u@h * #main "Noble.Fates.Update.v1.0.4.9-GROUP"
-check "Trigger !game cleans Noble.Fates.Update.v1.0.4.9-GROUP and matches Noble Fates" [expr {
-	[string first "term=Noble%20Fates" [lindex $::http::urls 0]] != -1 &&
+check "Trigger !game cleans Noble.Fates.Update.v1.0.4.9-GROUP and falls back to Steam for Noble Fates" [expr {
+	[string first "search=Noble%20Fates" [lindex $::http::urls 0]] != -1 &&
+	[string first "term=Noble%20Fates" [lindex $::http::urls 2]] != -1 &&
 	[lindex $::sent_one 0 1 2 0] eq "Noble Fates"
 }] [list $::http::urls $::sent_one]
 
