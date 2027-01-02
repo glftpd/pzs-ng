@@ -41,6 +41,7 @@ printf 'big.r00 12345678\r\n' > "$d3/release.sfv"
 run_zs release.sfv "$d3" 0 >/dev/null 2>&1
 noasan "zipscript-c accepts a 5 GiB file" run_zs big.r00 "$d3" 12345678
 ok "grep 'Large.File-GRP' '$LOGF' | grep -q '1h27m22'" "5 GiB at 1000 KB/s records 5242s duration (not truncated 1048s)"
+ok "grep 'Large.File-GRP' '$LOGF' | grep -q '{1h27m22s}'" "a duration over a minute is announced in whole seconds"
 rm -f "$d3/big.r00"
 
 # sfv parsing: repeated names count once, files already there (also with another case
