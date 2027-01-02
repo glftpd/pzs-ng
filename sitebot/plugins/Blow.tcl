@@ -163,7 +163,7 @@ namespace eval ::ngBot::plugin::Blow {
 	##
 	### END of Config ######################################################
 
-	variable blowversion "20201205"
+	variable blowversion "20270102"
 
 	variable events [list "SETTOPIC" "GETTOPIC"]
 

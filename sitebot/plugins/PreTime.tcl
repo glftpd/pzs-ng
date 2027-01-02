@@ -58,7 +58,7 @@ namespace eval ::ngBot::plugin::PreTime {
     ##################################################
 
     set mysql(handle) ""
-    set mysql(version) "20120211"
+    set mysql(version) "20270102"
     variable scriptFile [info script]
     variable scriptName ${ns}::LogEvent
     #bind evnt -|- prerehash [namespace current]::deinit
