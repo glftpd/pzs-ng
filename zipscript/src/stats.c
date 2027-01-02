@@ -49,6 +49,17 @@ updatestats(struct VARS *raceI, struct USERINFO **userI, struct GROUPINFO **grou
 	int		g_no = -1;
 	int		n;
 
+	/* the race starts with its earliest file, and lasts at least 1ms */
+	{
+		struct timeval ms = { 0, 1000 }, min;
+
+		if (timerisset(&start_time) && (!timerisset(&raceI->total.start_time) || timercmp(&start_time, &raceI->total.start_time, <)))
+			raceI->total.start_time = start_time;
+		timeradd(&raceI->total.start_time, &ms, &min);
+		if (timercmp(&raceI->total.stop_time, &min, <))
+			raceI->total.stop_time = min;
+	}
+
 	for (n = 0; n < raceI->total.users; n++) {
 		if (strncmp(userI[n]->name, usern, 24) == 0) {
 			u_no = n;
@@ -61,13 +72,6 @@ updatestats(struct VARS *raceI, struct USERINFO **userI, struct GROUPINFO **grou
 		if (raceI->total.users >= ng_max_racers) {
 			d_log("updatestats: too many distinct users (>= %d) for '%s', not counted\n", ng_max_racers, usern);
 			return;
-		}
-		if (!raceI->total.users) {
-			raceI->total.start_time = start_time;
-			if ((raceI->total.stop_time.tv_sec - raceI->total.start_time.tv_sec) < 1) {
-				raceI->total.stop_time.tv_sec = raceI->total.start_time.tv_sec + 1;
-				raceI->total.stop_time.tv_usec = raceI->total.start_time.tv_usec;
-			}
 		}
 		u_no = raceI->total.users++;
 		ng_free(userI[u_no]);

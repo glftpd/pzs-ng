@@ -483,25 +483,57 @@ main(int argc, char **argv)
 	if (stat(g.v.file.name, &fileinfo)) {
 		d_log("zipscript-c: Failed to stat file: %s\n", strerror(errno));
 		g.v.file.size = 0;
-		gettimeofday(&g.v.total.stop_time, NULL);
 	} else {
 		g.v.file.size = fileinfo.st_size;
 		d_log("zipscript-c: File size was: %lld\n", (long long)g.v.file.size);
-		gettimeofday(&g.v.total.stop_time, NULL);
 	}
 
 	d_log("zipscript-c: Setting race times\n");
-	if (g.v.file.size > 0 && g.v.file.speed > 0) {
-		time_t duration_sec = (time_t)((unsigned long long)g.v.file.size / g.v.file.speed);
-		g.v.total.start_time.tv_sec = g.v.total.stop_time.tv_sec - duration_sec;
-		g.v.total.start_time.tv_usec = g.v.total.stop_time.tv_usec;
-	} else {
-		g.v.total.start_time.tv_sec = g.v.total.stop_time.tv_sec - 1;
-		g.v.total.start_time.tv_usec = g.v.total.stop_time.tv_usec;
-	}
-	if ((g.v.total.stop_time.tv_sec - g.v.total.start_time.tv_sec) < 1) {
-		g.v.total.stop_time.tv_sec = g.v.total.start_time.tv_sec + 1;
-		g.v.total.stop_time.tv_usec = g.v.total.start_time.tv_usec;
+	{
+		struct timeval	now, mt, dv;
+		double		est, dur;
+		long long	us;
+
+		/* stop: the last write to the file when that was just now, else now
+		 * (a preserved or reset mtime says nothing about this transfer) */
+		gettimeofday(&now, NULL);
+		g.v.total.stop_time = now;
+		if (g.v.file.size != 0) {
+			mt.tv_sec = fileinfo.st_mtim.tv_sec;
+			mt.tv_usec = fileinfo.st_mtim.tv_nsec / 1000;
+			timersub(&now, &mt, &dv);
+			if (dv.tv_sec >= 0 && dv.tv_sec < 60)
+				g.v.total.stop_time = mt;
+		}
+
+		/* duration: from the ftpd's speed, at least 1ms so nothing divides by 0 */
+		est = g.v.file.size != 0 ? (double)g.v.file.size / (double)g.v.file.speed : 1.0;
+		if (est < 0.001)
+			est = 0.001;
+		dur = est;
+#ifdef STATX_BTIME
+		/* better: the file's birth time, where the filesystem has one.  Not
+		 * used when it is far from the estimate: a resumed upload or a file
+		 * that was already there keeps the birth time of the first attempt,
+		 * and a file put in place just now was not born when it was sent. */
+		{
+			struct statx	stx;
+
+			if (g.v.file.size != 0 && statx(AT_FDCWD, g.v.file.name, 0, STATX_BTIME, &stx) == 0 && (stx.stx_mask & STATX_BTIME)) {
+				double d = (double)(g.v.total.stop_time.tv_sec - (time_t)stx.stx_btime.tv_sec) +
+					((double)g.v.total.stop_time.tv_usec - stx.stx_btime.tv_nsec / 1000.0) / 1000000.0;
+				if (d >= 0.001 && d <= 2 * est + 1 && d >= est / 2 - 1) {
+					dur = d;
+					d_log("zipscript-c: Transfer took %.6fs by birth time (%.6fs by speed)\n", d, est);
+				} else
+					d_log("zipscript-c: Birth time gives %.6fs, not plausible against %.6fs by speed - using the speed\n", d, est);
+			}
+		}
+#endif
+		us = (long long)(dur * 1000000.0);
+		dv.tv_sec = us / 1000000;
+		dv.tv_usec = us % 1000000;
+		timersub(&g.v.total.stop_time, &dv, &g.v.total.start_time);
 	}
 
 	n = (g.l.length_path = (int)strlen(g.l.path)) + 1;

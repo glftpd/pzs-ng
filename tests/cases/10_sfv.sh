@@ -55,6 +55,28 @@ cp "$d5/release.sfv" "$WORK/full.orig"
 ( trap '' XFSZ; ulimit -f 4; run_zs release.sfv "$d5" 0 ) >/dev/null 2>&1
 ok "cmp -s '$d5/release.sfv' '$WORK/full.orig' && [ ! -e '$d5/.tmpsfv' ]" "short write while cleaning: .sfv left as uploaded"
 
+# race times: sub-second.  The file is born 0.4s before its last write; at SPEED=1000
+# its size alone says 0.195s, so the birth time (where the filesystem has one) wins.
+d=$(mkrel test Time.Release-GRP)
+head -c 200000 /dev/urandom > "$d/t.r00"; sleep 0.4; printf x >> "$d/t.r00"
+printf 't.r00 %s\r\n' "$(crc32hex "$d/t.r00")" > "$d/time.sfv"
+run_zs time.sfv "$d" 0 >/dev/null 2>&1; upload "$d" t.r00 >/dev/null 2>&1
+grep 'Time.Release-GRP' "$LOGF" | grep COMPLETE > "$WORK/_time"
+ok "grep -qE '\{0\.[0-9]{3}s\}' '$WORK/_time'" "a short race is announced with its sub-second duration"
+if [ "$(stat -c %W "$d/t.r00" 2>/dev/null || echo 0)" -gt 0 ]; then
+	ok "grep -qE '\{0\.[4-9][0-9]{2}s\}' '$WORK/_time'" "the duration comes from the file's birth time"
+else
+	ok "grep -qE '\{0\.19[0-9]s\}' '$WORK/_time'" "without a birth time the duration comes from size and speed"
+fi
+
+# a birth time far from what size and speed say is not used (a resumed upload keeps the
+# birth time of its first attempt): born 1.6s before the last write, 0.195s by speed
+d=$(mkrel test Resume.Release-GRP)
+head -c 200000 /dev/urandom > "$d/t.r00"; sleep 1.6; printf x >> "$d/t.r00"
+printf 't.r00 %s\r\n' "$(crc32hex "$d/t.r00")" > "$d/time.sfv"
+run_zs time.sfv "$d" 0 >/dev/null 2>&1; upload "$d" t.r00 >/dev/null 2>&1
+ok "grep 'Resume.Release-GRP' '$LOGF' | grep COMPLETE | grep -qE '\{0\.19[0-9]s\}'" "an implausible birth time falls back to size and speed"
+
 # >= 4 GiB file: duration must use the full 64-bit size, not (unsigned int)size
 d3=$(mkrel test Large.File-GRP)
 truncate -s 5368709120 "$d3/big.r00"

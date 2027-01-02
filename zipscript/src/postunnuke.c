@@ -52,7 +52,6 @@ main(int argc, char *argv[])
 	gid_t		f_gid;
 #endif
 
-	double		temp_time = 0;
 
 	DIR		*dir, *parent;
 	struct dirent	*dp;
@@ -477,19 +476,13 @@ main(int argc, char *argv[])
 				g.v.file.speed = 2005 * 1024;
 				g.v.file.size = fileinfo.st_size;
 
-				temp_time = fileinfo.st_mtime;
-				
-				if (g.v.total.start_time.tv_sec == 0) {
-					g.v.total.start_time.tv_sec = temp_time;
-					g.v.total.start_time.tv_usec = 0;
-				} else if (temp_time < g.v.total.start_time.tv_sec) {
-					g.v.total.start_time.tv_sec = temp_time;
-					g.v.total.start_time.tv_usec = 0;
-				}
+				{
+					struct timeval mt = { fileinfo.st_mtim.tv_sec, fileinfo.st_mtim.tv_nsec / 1000 };
 
-				if (temp_time > g.v.total.stop_time.tv_sec) {
-					g.v.total.stop_time.tv_sec = temp_time;
-					g.v.total.stop_time.tv_usec = 0;
+					if (!timerisset(&g.v.total.start_time) || timercmp(&mt, &g.v.total.start_time, <))
+						g.v.total.start_time = mt;
+					if (timercmp(&mt, &g.v.total.stop_time, >))
+						g.v.total.stop_time = mt;
 				}
 
 				/* Hide users in group_dirs */
