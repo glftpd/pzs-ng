@@ -7,9 +7,13 @@ stage=$(mktemp -d -p "$WORK")	# files arrive one by one, like real uploads
 for n in 1 2; do echo "data-$n" > "$stage/test.r0$n"; done
 printf 'test.r01 %s\r\ntest.r02 %s\r\n' "$(crc32hex "$stage/test.r01")" "$(crc32hex "$stage/test.r02")" > "$d/release.sfv"
 : > "$LOGF"
+ino=$(stat -c %i "$d/release.sfv")
 run_zs release.sfv "$d" 0 >"$WORK/o0" 2>&1
 ok "[ -f '$STORAGE$d/sfvdata' ]" "sfv parsed into sfvdata"
 ok "ls '$d' | grep -q -- '-missing'" "-missing markers created for the sfv's files"
+# the ftpd stamps the owner xattr through its still-open fd: the cleanup must keep the inode
+ok "[ \"\$(stat -c %i '$d/release.sfv')\" = '$ino' ]" "sfv cleanup rewrites the .sfv in place (same inode)"
+ok "grep -qi '^test.r01 ' '$d/release.sfv' && grep -qi '^test.r02 ' '$d/release.sfv' && [ ! -e '$d/.tmpsfv' ]" "cleaned .sfv keeps its entries, no .tmpsfv left"
 cp "$stage/test.r01" "$d/"; U=racer1 upload "$d" test.r01 >"$WORK/o1" 2>&1; rc=$?
 ok "[ $rc -eq 0 ]" "matching-CRC upload accepted (exit 0)"
 ok "grep -qi 'CRC-Check: oK' '$WORK/o1'" "CRC check reported ok"
@@ -32,6 +36,17 @@ ok "ls '$d2' | grep -q '  0% Complete'" "wrong-CRC file not counted (still 0%)"
 echo "other" > "$d/other.sfv"
 run_zs other.sfv "$d" 0 >"$WORK/o4" 2>&1; rc=$?
 ok "[ $rc -ne 0 ]" "a second .sfv is refused"
+
+# the in-place sfv cleanup must never write through a symlink or a hardlink
+d3=$(mkrel test Link.Release-GRP)
+printf '; comment\r\nlink.r00 DEADBEEF\r\n' > "$WORK/victim"; cp "$WORK/victim" "$WORK/victim.orig"
+ln -s "$WORK/victim" "$d3/release.sfv"
+run_zs release.sfv "$d3" 0 >/dev/null 2>&1
+ok "cmp -s '$WORK/victim' '$WORK/victim.orig' && [ -L '$d3/release.sfv' ]" "symlinked .sfv: target not rewritten"
+d4=$(mkrel test Hard.Release-GRP)
+ln "$WORK/victim" "$d4/release.sfv"
+run_zs release.sfv "$d4" 0 >/dev/null 2>&1
+ok "cmp -s '$WORK/victim' '$WORK/victim.orig'" "hardlinked .sfv: shared inode not rewritten"
 
 # >= 4 GiB file: duration must use the full 64-bit size, not (unsigned int)size
 d3=$(mkrel test Large.File-GRP)
