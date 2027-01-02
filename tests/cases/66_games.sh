@@ -85,6 +85,8 @@ check "CleanReleaseName auto mode preserves hyphenated titles and strips scene g
 	[lindex $c7 0] eq "X-COM" &&
 	[lindex $c8 0] eq "Hades"
 }] [list $c5 $c6 $c7 $c8]
+set c9 [::ngBot::plugin::Games::CleanReleaseName "Half-Life" auto]
+check "CleanReleaseName preserves normal hyphenated game titles in !game" [expr {[lindex $c9 0] eq "Half-Life"}] $c9
 
 set bad [list]
 foreach {rel want} {
@@ -156,6 +158,16 @@ set ::http::replies [list {{"total":0,"items":[]}} $fb_search $fb_detail]
 array unset g
 array set g [::ngBot::plugin::Games::LookupGame "Fallback Game"]
 check "Auto provider falls back from Steam to RAWG when Steam has no match" [expr {$g(source) eq "RAWG" && $g(id) == 99999}]
+
+set fb_desc_utf8 [encoding convertto utf-8 "Portugu\u00eas: Voc\u00ea \u00e9 um her\u00f3i."]
+set fb_search [string map {"Fallback Game" "Fallback Story"} $fb_search]
+set fb_detail [string map [list "A valid fallback game." $fb_desc_utf8 "Fallback Game" "Fallback Story"] $fb_detail]
+set ::http::replies [list {{"total":0,"items":[]}} $fb_search $fb_detail]
+array unset g
+array set g [::ngBot::plugin::Games::LookupGame "Fallback Story"]
+check "RAWG fallback decodes UTF-8 JSON and keeps a description with no English part" [expr {
+	$g(source) eq "RAWG" && $g(description) eq "Portugu\u00eas: Voc\u00ea \u00e9 um her\u00f3i."
+}] [array get g]
 
 # 6b. Relevance filter rejects unrelated results (e.g. Noble Fates must not match Experiment 9-0)
 set bogus_rawg {{"results":[{"id":632000,"name":"Experiment 9-0"}]}}
