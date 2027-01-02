@@ -113,37 +113,34 @@ main(int argc, char **argv)
 				 * 'DELE'-part of the argument (so we get
 				 * filename) */
 
-	char dirname[PATH_MAX];
-	char *basename = strrchr(fname, '/');
-	if (basename == NULL) {
-		// fname does not contain a path, use the current directory
-		strcpy(dirname, "./");
-	} else {
-		// Extract the directory and file name.  The strlcpy size must be
-		// clamped to sizeof(dirname): it is otherwise derived only from the
-		// position of '/' in the untrusted argument, so a directory portion
-		// >= PATH_MAX would write past dirname.
-		size_t dirlen = (size_t)(basename - fname) + 1;
-		if (dirlen > sizeof(dirname))
-			dirlen = sizeof(dirname);
-		strlcpy(dirname, fname, dirlen);
-		fname = basename + 1;
+	/* The client may DELE with a path from outside the release dir
+	 * ("DELE Rel/file.sfv", "DELE /section/Rel/file.sfv"); the ftpd runs
+	 * us in the client's cwd, so go to the file's dir.  An absolute path
+	 * is the client's view (below sitepath_dir); a chroot path is tried
+	 * second, if it is below sitepath_dir too.  If the dir can't be entered, do nothing rather than work
+	 * on the wrong one; the same for a ".." component, which the ftpd may
+	 * resolve differently than chdir() does across a symlink. */
+	if ((temp_p = strrchr(fname, '/')) != NULL) {
+		char	ddir[PATH_MAX], sdir[PATH_MAX];
+		int	dlen = (int)(temp_p - fname) + 1;
+
+		if (dlen >= (int)sizeof(ddir))
+			return 0;
+		snprintf(ddir, sizeof(ddir), "%.*s", dlen, fname);
+		/* ddir ends in '/', so these two cover every ".." component */
+		if (strstr(ddir, "/../") || !strncmp(ddir, "../", 3))
+			return 0;
+		if (*ddir != '/') {
+			if (chdir(ddir) == -1)
+				return 0;
+		} else if (snprintf(sdir, sizeof(sdir), "%s%s", sitepath_dir, ddir) >= (int)sizeof(sdir)
+		    || chdir(sdir) == -1) {
+			/* never leave the site: a chroot path has to be below it */
+			if (strncmp(ddir, sitepath_dir, sizeof(sitepath_dir) - 1) || chdir(ddir) == -1)
+				return 0;
+		}
+		fname = temp_p + 1;
 	}
-
-	// Prefix the directory with '/site'
-	char prefixed_dirname[PATH_MAX];
-	if ((size_t)snprintf(prefixed_dirname, sizeof(prefixed_dirname), "/site%s", dirname) >= sizeof(prefixed_dirname)) {
-		d_log("postdel: Directory name too long after prefixing '/site'\n");
-		return 0;
-	}
-
-	// Change to the prefixed directory
-	if (chdir(prefixed_dirname) != 0) {
-		d_log("postdel: Failed to change directory to '%s': %s\n", prefixed_dirname, strerror(errno));
-	}
-
-	d_log("postdel: Got a 'DELE %s' in '%s'\n", fname, prefixed_dirname);
-
 #else
 	if (argc < 6) {
                 printf("[running in ftpd-agnostic mode]\n");
@@ -209,11 +206,8 @@ main(int argc, char **argv)
 	}
 
 	if (fileexists(fname)) {
+		/* the ftpd did not delete it (refused, or uploaded again): not ours to remove */
 		d_log("postdel: File (%s) still exists\n", fname);
-#if (remove_dot_debug_on_delete == TRUE)
-		if (strcmp(fname, "debug"))
-			unlink(fname);
-#endif
 		closedir(dir);
 		closedir(parent);
 		return 0;
