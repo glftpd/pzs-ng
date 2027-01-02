@@ -672,6 +672,13 @@ move_progress_bar(unsigned char delete, struct VARS *raceI, struct USERINFO **us
 					if (dp->d_type != DT_DIR && dp->d_type != DT_UNKNOWN)
 						continue;
 #endif
+					/* readdir() may return the bar again under the name it was
+					 * just renamed to: that one is not an extra bar */
+					if (!strcmp(dp->d_name, bar)) {
+						if (!m)
+							m = 1;
+						continue;
+					}
 					if (dp->d_name[0] && regexec(&preg, dp->d_name, 1, pmatch, 0) == 0) {
 						if (!m) {
 							d_log("move_progress_bar: Found progress bar, renaming.\n");
