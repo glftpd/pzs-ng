@@ -522,7 +522,7 @@ main(int argc, char **argv)
 			if (g.v.file.size != 0 && statx(AT_FDCWD, g.v.file.name, 0, STATX_BTIME, &stx) == 0 && (stx.stx_mask & STATX_BTIME)) {
 				double d = (double)(g.v.total.stop_time.tv_sec - (time_t)stx.stx_btime.tv_sec) +
 					((double)g.v.total.stop_time.tv_usec - stx.stx_btime.tv_nsec / 1000.0) / 1000000.0;
-				if (d >= 0.001 && d <= 2 * est + 1 && d >= est / 2 - 1) {
+				if (d >= 0.001 && d <= 2 * est + 1 && d >= est / 2) {
 					dur = d;
 					d_log("zipscript-c: Transfer took %.6fs by birth time (%.6fs by speed)\n", d, est);
 				} else

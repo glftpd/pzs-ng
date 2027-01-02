@@ -77,6 +77,14 @@ printf 't.r00 %s\r\n' "$(crc32hex "$d/t.r00")" > "$d/time.sfv"
 run_zs time.sfv "$d" 0 >/dev/null 2>&1; upload "$d" t.r00 >/dev/null 2>&1
 ok "grep 'Resume.Release-GRP' '$LOGF' | grep COMPLETE | grep -qE '\{0\.19[0-9]s\}'" "an implausible birth time falls back to size and speed"
 
+# a file copied into place is born when the copy starts, long after the transfer did:
+# 1.855s by speed, a few ms by birth time
+d=$(mkrel test Copied.Release-GRP)
+head -c 1900000 /dev/urandom > "$d/t.r00"
+printf 't.r00 %s\r\n' "$(crc32hex "$d/t.r00")" > "$d/time.sfv"
+run_zs time.sfv "$d" 0 >/dev/null 2>&1; upload "$d" t.r00 >/dev/null 2>&1
+ok "grep 'Copied.Release-GRP' '$LOGF' | grep COMPLETE | grep -qE '\{1\.85[0-9]s\}'" "a birth time far below what size and speed say is not used"
+
 # >= 4 GiB file: duration must use the full 64-bit size, not (unsigned int)size
 d3=$(mkrel test Large.File-GRP)
 truncate -s 5368709120 "$d3/big.r00"
