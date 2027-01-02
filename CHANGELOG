@@ -1,6 +1,13 @@
 PZS-NG CHANGELOG
 ----------------
 
+v1.2.3  --> 1.2.x :
+		- Add opt-in auto-scaled size cookies (%! in convert/convert_user/convert_group and *_size / NUKEES %hsize in sitebot)
+		- Add sitewho --json output mode with RFC 8259 string escaping
+		- Add fast zero-alloc MKV/WebM and MP4/MOV video parsers to avinfo(), plus native FLAC, Ogg Vorbis/Opus, and M4A audio parsers
+		- Add native sitebot Games.tcl plugin (Steam Store + optional RAWG) replacing retired GameFAQs.tcl
+		- Security: add O_NOFOLLOW to .tmpsfv/.message/pzs-ng.sfv and disable legacy Blow.tcl DH1080 keyx by default
+
 v1.2.2  --> 1.2.3 :
 		- Security & hardening: ng-chown realpath traversal fix, zip/diz symlink refusal, RAR4/RAR5 encrypted header detection, passchk/sitewho/cleanup/racestats/multimedia/mp3info/dizreader bounds & parser hardening, CodeQL fixes, compiler/linker hardening flags (--disable-hardening), dash-prefixed filename safety
 		- Sitebot & scripts: forged log event & command-injection fixes in ngBot/glftpd.tcl, AutoIRCFlag invite-based trust, block deleted users from !invite, DeluserBan/NickDb host bans, Blow.tcl CBC/Mircryption & keyx/cleartext/trustedUsers fixes, psxc-imdb/pre_check/TVMaze fixes, retired dead TVRage/GameFAQs plugins
