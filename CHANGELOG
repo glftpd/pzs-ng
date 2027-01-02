@@ -2,6 +2,7 @@ PZS-NG CHANGELOG
 ----------------
 
 v1.2.3  --> 1.2.x :
+		- Race times are now sub-second, from the file's birth time where there is one and it agrees with size and speed
 		- Add opt-in auto-scaled speed cookie %+ (B/s to GB/s, for .message and the other zsconfig.h templates)
 		- Add opt-in auto-scaled size cookies (%! in convert/convert_user/convert_group and *_size / NUKEES %hsize in sitebot)
 		- Add sitewho --json output mode with RFC 8259 string escaping
