@@ -2,6 +2,7 @@ PZS-NG CHANGELOG
 ----------------
 
 v1.2.3  --> 1.2.x :
+		- Add opt-in auto-scaled speed cookie %+ (B/s to GB/s, for .message and the other zsconfig.h templates)
 		- Add opt-in auto-scaled size cookies (%! in convert/convert_user/convert_group and *_size / NUKEES %hsize in sitebot)
 		- Add sitewho --json output mode with RFC 8259 string escaping
 		- Add fast zero-alloc MKV/WebM and MP4/MOV video parsers to avinfo(), plus native FLAC, Ogg Vorbis/Opus, and M4A audio parsers

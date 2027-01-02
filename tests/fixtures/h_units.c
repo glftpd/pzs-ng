@@ -1395,6 +1395,45 @@ static int t_convhsize(void)
 	return check(ok, "convert()/convert_user()/convert_group() %! scales B/KB/MB/GB/TB with width/precision");
 }
 
+/* convert()/convert_user()/convert_group(): dynamic speed cookie %+ */
+static int t_convhspeed(void)
+{
+	static struct VARS v; static struct USERINFO u, *ui[1]; static struct GROUPINFO g, *gi[1];
+	size_t want;
+	int ok = 1;
+
+	ui[0] = &u;
+	gi[0] = &g;
+	strlcpy(u.name, "alice", sizeof(u.name));
+	strlcpy(g.name, "GRP", sizeof(g.name));
+
+	/* no files yet: no division by zero */
+	ok &= !strcmp(convert(&v, ui, gi, "%+"), "0.00 B/s");
+	ok &= !strcmp(convert_user(&v, &u, gi, "%.0+", 0), "0 B/s");
+	ok &= !strcmp(convert_group(&v, &g, "%.0+", 0), "0 B/s");
+
+	v.total.files = u.files = g.files = 2;
+	v.total.size = u.bytes = g.bytes = 1610612736LL;
+	v.total.speed = 2 * 900 * 1024;
+	ok &= !strcmp(convert(&v, ui, gi, "%.0+"), "900 KB/s");
+	ok &= !strcmp(convert(&v, ui, gi, "%.0a"), "900");
+	v.total.speed = 2 * 40582 * 1024;
+	ok &= !strcmp(convert(&v, ui, gi, "%.1+"), "39.6 MB/s");
+	ok &= !strcmp(convert(&v, ui, gi, "%10.1+"), " 39.6 MB/s");
+	ok &= !strcmp(convert(&v, ui, gi, "%-10.1+"), "39.6 MB/s ");
+	u.speed = 2 * 40582 * 1024;
+	ok &= !strcmp(convert_user(&v, &u, gi, "%.1+", 0), "39.6 MB/s");
+	g.speed = 2UL * 1288490189UL;	/* 1.2 GB/s */
+	ok &= !strcmp(convert_group(&v, &g, "%.1+", 0), "1.2 GB/s");
+
+	/* the .message lines suggested in COOKIES are as wide as the default ones */
+	want = strlen(convert_user(&v, &u, gi, "| %3n %-29U %7.1mM %4fF %5.1p%% %7.0sKBs |\n", 0));
+	ok &= strlen(convert_user(&v, &u, gi, "| %3n %-28U %9.1! %4fF %5.1p%% %10.1+ |\n", 0)) == want;
+	ok &= strlen(convert_group(&v, &g, "| %3n %-28g %9.1! %4fF %5.1p%% %10.1+ |\n", 0)) == want;
+	ok &= strlen(convert(&v, ui, gi, "| %3u Total %32.1! %4fF 100.0%% %10.1+ |\n")) == want;
+	return check(ok, "convert()/convert_user()/convert_group() %+ scales the speed with width/precision");
+}
+
 int main(int argc, char **argv)
 {
 	const char *t = argc > 1 ? argv[1] : "";
@@ -1428,6 +1467,7 @@ int main(int argc, char **argv)
 	if (!strcmp(t, "convpct")) return t_convpct();
 	if (!strcmp(t, "convbytes")) return t_convbytes();
 	if (!strcmp(t, "convhsize")) return t_convhsize();
+	if (!strcmp(t, "convhspeed")) return t_convhspeed();
 	if (!strcmp(t, "unzipok")) return t_unzipok();
 	fprintf(stderr, "unknown test %s\n", t);
 	return 2;

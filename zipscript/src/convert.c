@@ -65,6 +65,17 @@ format_human_size(char *buf, size_t bufsz, unsigned long long bytes, int prec)
 	snprintf(buf, bufsz, "%.*f %s", hprec, hsize, hunit);
 }
 
+/* average speed per file: "speed" is the sum, in bytes/s, over "files" files */
+static void
+format_human_speed(char *buf, size_t bufsz, double speed, double files, int prec)
+{
+	size_t		len;
+
+	format_human_size(buf, bufsz, files > 0 && speed > 0 ? (unsigned long long)(speed / files) : 0ULL, prec);
+	len = strlen(buf);
+	snprintf(buf + len, bufsz - len, "/s");
+}
+
 
 
 /*
@@ -175,6 +186,13 @@ convert_user(struct VARS *raceI, struct USERINFO *userI, struct GROUPINFO **grou
 					break;
 				case 's':
 					out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)(userI->speed / 1024. / userI->files));
+					break;
+				case '+':
+				{
+					char hbuf[64];
+					format_human_speed(hbuf, sizeof(hbuf), (double)userI->speed, (double)userI->files, val2);
+					out_p += bappend(out_p, out_end, "%*s", val1, hbuf);
+				}
 					break;
 
 				case 'D':
@@ -309,6 +327,13 @@ convert_group(struct VARS *raceI, struct GROUPINFO *groupI, char *instr, short i
 				break;
 			case 's':
 				out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)(groupI->speed / 1024. / groupI->files));
+				break;
+			case '+':
+			{
+				char hbuf[64];
+				format_human_speed(hbuf, sizeof(hbuf), (double)groupI->speed, (double)groupI->files, val2);
+				out_p += bappend(out_p, out_end, "%*s", val1, hbuf);
+			}
 				break;
 			case 'u':
 				out_p += bappend(out_p, out_end, "%*i", val1, (int)groupI->users);
@@ -565,6 +590,13 @@ convert(struct VARS *raceI, struct USERINFO **userI, struct GROUPINFO **groupI, 
 			switch (*instr) {
 			case 'a':
 				out_p += bappend(out_p, out_end, "%*.*f", val1, val2, (double)(raceI->total.speed / 1024. / raceI->total.files));
+				break;
+			case '+':
+			{
+				char hbuf[64];
+				format_human_speed(hbuf, sizeof(hbuf), (double)raceI->total.speed, (double)raceI->total.files, val2);
+				out_p += bappend(out_p, out_end, "%*s", val1, hbuf);
+			}
 				break;
 			case 'A':
 			{

@@ -27,6 +27,7 @@ unit mirror    "complete(): preexisting .message replaced by mirror symlink (mes
 unit convpct   "convert(): %p never rounds to 100% while files are missing"
 unit convbytes "convert()/convert_group(): %b preserves 64-bit byte counts"
 unit convhsize "convert()/convert_user()/convert_group(): %! auto-scales B/KB/MB/GB/TB"
+unit convhspeed "convert()/convert_user()/convert_group(): %+ auto-scales the speed"
 unit unzipok   "unzip_status_ok(): allow_error2_in_unzip checks unzip exit code, not errno"
 unit avihard   "avinfo(): 0xffffffff chunk wrap, zero dwScale/height, and fd leak checks"
 unit mkvmp4    "avinfo(): MKV/MP4 metadata extraction and malformed input hardening"

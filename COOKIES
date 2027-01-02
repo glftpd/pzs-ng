@@ -26,6 +26,7 @@
  %N  = total mbits uploaded
 
  %a  = average speed per transfer (kb/sec)
+ %+  = average speed per transfer (same as %a), auto-scaled with unit (B/s, KB/s, MB/s, GB/s; supports width/precision e.g. %.1+, %10.1+)
  %A  = average speed (kb/sec)
  %d  = race length (so far)
  %$  = estimated time left of race
@@ -131,6 +132,7 @@
  %!  = total size uploaded, auto-scaled with unit (B/KB/MB/GB/TB; supports width/precision e.g. %.1!, %10.1!)
  %p  = percent uploaded
  %s  = speed (kb/sec)
+ %+  = speed, auto-scaled with unit (B/s, KB/s, MB/s, GB/s; supports width/precision e.g. %.1+, %10.1+)
  %%  = % char
 
 NOTE: With cookies you can (and in some cases you need to) define accuracy (or string length), 
@@ -146,6 +148,15 @@ NOTE: With cookies you can (and in some cases you need to) define accuracy (or s
  %6.1s  => "1234.5"
  %7.1s  => " 1234.5"
  %-7.1s => "1234.5 "
+
+ The auto-scaled %! and %+ include their unit, so don't add one. To use them in
+ .message, put this in zsconfig.h (same line width as the defaults):
+
+ #define message_user_body   "| %3n %-28U %9.1! %4fF %5.1p%% %10.1+ |\n"
+ #define message_group_body  "| %3n %-28g %9.1! %4fF %5.1p%% %10.1+ |\n"
+
+ and in message_user_footer and message_group_footer replace "%31.1mM" with
+ "%32.1!" and "%7.0aKBs" with "%10.1+".
 
 
 ############# Cookies for incomplete indicators
