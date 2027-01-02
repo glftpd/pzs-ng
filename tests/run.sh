@@ -42,7 +42,6 @@ build(){ mode=$1 tree=$2 san=${3:-}; d="$WORK/$tree"
 	else cp "$d/zipscript/conf/zsconfig.h.dist" "$d/zipscript/conf/zsconfig.h"; fi
 	sed -i -E "/^#define[ \t]+[a-z_]+[ \t]+\"/ s#\"/(site|ftp-data|bin)/#\"$WORK/\1/#g; /^#define[ \t]+[a-z_]+[ \t]+\"/ s# /(site|ftp-data|bin)/# $WORK/\1/#g" \
 		"$d/zipscript/include/zsconfig.defaults.h" "$d/zipscript/conf/zsconfig.h"
-	sed -i "s#\"/site%s\"#\"$WORK/site%s\"#" "$d/zipscript/src/postdel.c"
 	F=""; [ "$san" = asan ] && F="-g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined"
 	if ( cd "$d" && CFLAGS="$F" LDFLAGS="$F" ./configure --with-glpath="$d/gl" $carg >c.log 2>&1 && make -j"$(nproc)" >b.log 2>&1 ); then
 		LAST_WARN=$(grep -c 'warning:' "$d/b.log"); echo "ok ($LAST_WARN compiler warnings)"

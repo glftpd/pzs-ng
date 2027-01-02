@@ -7,6 +7,11 @@ v1.2.3  --> 1.2.x :
 		- Add fast zero-alloc MKV/WebM and MP4/MOV video parsers to avinfo(), plus native FLAC, Ogg Vorbis/Opus, and M4A audio parsers
 		- Add native sitebot Games.tcl plugin (Steam Store + optional RAWG) replacing retired GameFAQs.tcl
 		- Security: add O_NOFOLLOW to .tmpsfv/.message/pzs-ng.sfv and disable legacy Blow.tcl DH1080 keyx by default
+		- Durations of a minute or more are now shown in whole seconds (1m22s); set time_decimals_over_minute to TRUE to keep the decimals
+		- postdel: follow a DELE path sent from outside the release dir, and never remove a file the ftpd did not delete
+		- sfv_cleanup: rewrite the .sfv in place (keeps its inode and xattrs), and leave it as uploaded if the cleaned copy could not be written in full
+		- Build and install sitewho in fluffer mode
+		- Fix the status bar being removed when readdir() returns it again after the rename (seen on ZFS)
 
 v1.2.2  --> 1.2.3 :
 		- Security & hardening: ng-chown realpath traversal fix, zip/diz symlink refusal, RAR4/RAR5 encrypted header detection, passchk/sitewho/cleanup/racestats/multimedia/mp3info/dizreader bounds & parser hardening, CodeQL fixes, compiler/linker hardening flags (--disable-hardening), dash-prefixed filename safety
