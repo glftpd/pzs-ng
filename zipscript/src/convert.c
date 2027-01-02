@@ -33,7 +33,7 @@ hms(char *ttime, double secs)
 		tmp += sprintf(ttime + tmp, "%im", mins);
 	if (remaining_secs || (!hours && !mins)) {
 		tmp += sprintf(ttime + tmp, "%i", remaining_secs);
-		if (time_precision > 0 && fractional > 0) {
+		if (time_precision > 0 && fractional > 0 && (time_decimals_over_minute || (!hours && !mins))) {
 			tmp += sprintf(ttime + tmp, ".%0*d", time_precision, (int)(fractional * pow(10, time_precision)));
 		}
 		tmp += sprintf(ttime + tmp, "s");

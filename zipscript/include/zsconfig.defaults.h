@@ -380,6 +380,11 @@
 #define time_precision                            3
 #endif
 
+#ifndef time_decimals_over_minute
+#define time_decimals_over_minute_is_defaulted
+#define time_decimals_over_minute                 FALSE
+#endif
+
 #ifndef time_format_seconds_only
 #define time_format_seconds_only_is_defaulted
 #define time_format_seconds_only                  FALSE

@@ -521,11 +521,19 @@ debug_mode <TRUE|FALSE>
 time_precision <INTEGER>
 	Number of decimal places to show for seconds in duration output.
 	Valid values: 0-3
-	0 = no decimal places (82s, 1m22s)
-	1 = one decimal place (82.3s, 1m22.3s)
-	2 = two decimal places (82.39s, 1m22.39s)
-	3 = three decimal places for milliseconds (82.396s, 1m22.396s)
+	0 = no decimal places (22s)
+	1 = one decimal place (22.3s)
+	2 = two decimal places (22.39s)
+	3 = three decimal places for milliseconds (22.396s)
+	Related option(s): time_decimals_over_minute
 	Default: 3
+
+time_decimals_over_minute <TRUE|FALSE>
+	Durations of a minute or more are shown in whole seconds (1m22s). Set
+	this to TRUE to keep the decimals of time_precision on them too
+	(1m22.39s).
+	Related option(s): time_precision
+	Default: FALSE
 
 time_format_seconds_only <TRUE|FALSE>
 	Determines if the duration is shown in total seconds only or in
