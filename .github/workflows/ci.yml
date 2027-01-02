@@ -180,10 +180,10 @@ jobs:
             echo "--- b.log ---"; tail -n 120 "$dir/b.log" || true
             exit 1
           }
-          for bin in zipscript-c postdel postunnuke racestats cleanup datacleaner rescan audiosort dl_speedtest passchk; do
+          for bin in zipscript-c postdel postunnuke racestats cleanup datacleaner rescan audiosort dl_speedtest passchk sitewho; do
             test -x "$dir/gl/bin/$bin" || { echo "Missing installed fluffer binary: $bin"; exit 1; }
           done
-          for absent in ng-undupe ng-deldir ng-chown sitewho showlog; do
+          for absent in ng-undupe ng-deldir ng-chown showlog; do
             test ! -e "$dir/gl/bin/$absent" || { echo "Unexpected binary in fluffer install: $absent"; exit 1; }
           done
           rm -rf "$dir"

@@ -102,7 +102,8 @@ The slow lane (`70_valgrind`, `71_fuzz`) runs only with `SLOW=1`; otherwise both
   timing, or SITE commands through a real session, needs a test on a real install.
 - **cuftpd/wzd:** the upload path is tested, but the ftpd helpers (`20_helpers`,
   `50_chroot`) skip — their cuftpd argv contract differs and needs a live cuftpd.
-- **sitewho and the suid helpers aren't built in fluffer mode** and aren't tested.
+- **The suid helpers and showlog aren't built in fluffer mode** and aren't tested there.
+  sitewho is built, but only gets a smoke test without a shared memory segment.
 - **The stock `zsconfig.h.dist` is used for each mode.** Options that are off there get
   unit coverage in `31_memory` where it matters (for example `mark_file_as_bad`), not an
   end-to-end run. The exception is `create_missing_sample_link`: `20_helpers` rebuilds
