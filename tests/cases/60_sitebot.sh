@@ -580,6 +580,14 @@ set sz_out [::ngBot::ng_format TEST_SZ TEST [list "/site/x/Rel" 51200 [list alic
 check "ng_format keeps *_mbytes raw and auto-scales *_size in body and %loop" \
 	[expr {[string first "51200MB|\00250.00\002GB|alice:2048MB/\0022.00\002GB, bob:512MB/\002512.0\002MB" $sz_out] != -1}]
 
+# An ngBot.vars edited to name the field *_size instead of *_mbytes still gets a unit
+set ::ngBot::variables(TEST_SZ) "%pf %t_size {%u_racer_name %u_racer_size} %other_size"
+set ::ngBot::announce(TEST_SZ) "%t_size|%loop1|%other_size"
+set ::ngBot::announce(TEST_SZ_LOOP1) "%u_racer_name:%u_racer_size%splitter"
+set sz_out [::ngBot::ng_format TEST_SZ TEST [list "/site/x/Rel" 1217 [list alice 2048 bob 512] 4096]]
+check "ng_format scales *_size named directly in ngBot.vars, and no other *_size" \
+	[expr {[string first "\0021.19\002GB|alice:\0022.00\002GB, bob:\002512.0\002MB|4096" $sz_out] != -1}]
+
 # NUKEES %hsize auto-scales while legacy %size stays raw MB
 set old_nukees $::ngBot::announce(NUKEES)
 set ::ngBot::announce(NUKEES) "%u_name %size|%hsize"

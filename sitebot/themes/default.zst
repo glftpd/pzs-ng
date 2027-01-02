@@ -45,6 +45,9 @@ KB          = "%b{%value}KB/s"
 MB          = "%b{%value}MB/s"
 KBIT        = "%b{%value}Kbit/s"
 MBIT        = "%b{%value}Mbit/s"
+SIZE_MB     = "%b{%value}MB"
+SIZE_GB     = "%b{%value}GB"
+SIZE_TB     = "%b{%value}TB"
 fakesection.INVITE = "iNViTE"
 
 ## Default announce

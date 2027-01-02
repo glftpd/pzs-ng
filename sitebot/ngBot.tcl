@@ -634,6 +634,9 @@ namespace eval ::ngBot {
 
 		## Replace variables and format the %loop cookies
 		set loop 1
+		## *_size is normally made from *_mbytes below; this is for an ngBot.vars
+		## where *_mbytes was renamed to *_size
+		set sizevar {^%(t|[ug]_(racer|leader))_size$}
 		foreach vari $vars {
 			if {[llength $vari] > 1} {
 				set cnt2 0
@@ -649,6 +652,8 @@ namespace eval ::ngBot {
 					set vname [lindex $vari $cnt2]
 					if {[string match "*speed" $vname]} {
 						set item [${ns}::replacevar $item $vname [${ns}::format_speed $value $section]]
+					} elseif {[regexp -- $sizevar $vname]} {
+						set item [${ns}::replacevar $item $vname [${ns}::format_mb $value $section]]
 					} else {
 						set item [${ns}::replacevar $item $vname $value]
 						if {[string match "*mbytes" $vname]} {
@@ -677,6 +682,8 @@ namespace eval ::ngBot {
 			} else {
 				if {[string match "*speed" $vari]} {
 					set output [${ns}::replacevar $output $vari [${ns}::format_speed [lindex $line $cnt] $section]]
+				} elseif {[regexp -- $sizevar $vari]} {
+					set output [${ns}::replacevar $output $vari [${ns}::format_mb [lindex $line $cnt] $section]]
 				} else {
 					set output [${ns}::replacevar $output $vari [lindex $line $cnt]]
 					if {[string match "*mbytes" $vari]} {
