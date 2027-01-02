@@ -499,8 +499,8 @@ main(int argc, char **argv)
 		gettimeofday(&now, NULL);
 		g.v.total.stop_time = now;
 		if (g.v.file.size != 0) {
-			mt.tv_sec = fileinfo.st_mtim.tv_sec;
-			mt.tv_usec = fileinfo.st_mtim.tv_nsec / 1000;
+			mt.tv_sec = fileinfo.st_mtime;
+			mt.tv_usec = ST_MTIME_USEC(fileinfo);
 			timersub(&now, &mt, &dv);
 			if (dv.tv_sec >= 0 && dv.tv_sec < 60)
 				g.v.total.stop_time = mt;

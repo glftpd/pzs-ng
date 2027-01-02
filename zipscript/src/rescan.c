@@ -665,7 +665,7 @@ main(int argc, char *argv[])
 				g.v.file.size = fileinfo.st_size;
 
 				{
-					struct timeval mt = { fileinfo.st_mtim.tv_sec, fileinfo.st_mtim.tv_nsec / 1000 };
+					struct timeval mt = { fileinfo.st_mtime, ST_MTIME_USEC(fileinfo) };
 
 					if (!timerisset(&g.v.total.start_time) || timercmp(&mt, &g.v.total.start_time, <))
 						g.v.total.start_time = mt;

@@ -20,6 +20,16 @@
 #include <sys/time.h>
 #include <sys/param.h>
 #include <unistd.h>
+
+/* microseconds of a file's mtime; whole seconds where struct stat has no
+ * nanosecond field we know of */
+#if defined(__APPLE__)
+ #define ST_MTIME_USEC(st) ((st).st_mtimespec.tv_nsec / 1000)
+#elif defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
+ #define ST_MTIME_USEC(st) ((st).st_mtim.tv_nsec / 1000)
+#else
+ #define ST_MTIME_USEC(st) 0
+#endif
 #ifndef PATH_MAX
 #define _LIMITS_H_
  #ifdef _SunOS_
