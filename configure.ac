@@ -368,10 +368,9 @@ if [[ "x$GLFTPD_SPECIFIC" = "xyes" ]]; then
     if [[ "x$FLUFFER" = "xyes" ]]; then
       USING_FLUFFER="-DUSING_FLUFFER=1"
       NGSUID_BINS=""
-      SITEWHO=""
       SHOWLOG=""
       SHOWLOG_INSTALL=""
-      AC_MSG_RESULT([NOTICE: fluffer mode: skipping suid helpers (ng-undupe/ng-deldir/ng-chown), sitewho and showlog.])
+      AC_MSG_RESULT([NOTICE: fluffer mode: skipping suid helpers (ng-undupe/ng-deldir/ng-chown) and showlog.])
     fi
 fi
 

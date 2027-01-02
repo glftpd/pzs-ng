@@ -5380,11 +5380,10 @@ printf "%s\n" "NOTICE: detected glversion, compiling bot binaries for glftpd $gl
     if [ "x$FLUFFER" = "xyes" ]; then
       USING_FLUFFER="-DUSING_FLUFFER=1"
       NGSUID_BINS=""
-      SITEWHO=""
       SHOWLOG=""
       SHOWLOG_INSTALL=""
-      { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: NOTICE: fluffer mode: skipping suid helpers (ng-undupe/ng-deldir/ng-chown), sitewho and showlog." >&5
-printf "%s\n" "NOTICE: fluffer mode: skipping suid helpers (ng-undupe/ng-deldir/ng-chown), sitewho and showlog." >&6; }
+      { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: NOTICE: fluffer mode: skipping suid helpers (ng-undupe/ng-deldir/ng-chown) and showlog." >&5
+printf "%s\n" "NOTICE: fluffer mode: skipping suid helpers (ng-undupe/ng-deldir/ng-chown) and showlog." >&6; }
     fi
 fi
 

@@ -53,9 +53,11 @@ on glftpd. See `INSTALL` and `README.ZSCONFIG`.
   stamp fall back to `st_uid`/`st_gid`. The format is described in
   `docs/xattr-ownership.md`.
 - **No suid helpers.** ng-undupe, ng-deldir and ng-chown are not built or
-  installed, and neither are sitewho and showlog, because they read
-  glftpd's shared memory and binary logs. The `chmod 4777`/`chown 0:0`
-  install steps are skipped. fluffer keeps its dupe and dirlog data in
+  installed, and neither is showlog, because it reads glftpd's binary
+  logs. The `chmod 4777`/`chown 0:0` install steps are skipped. sitewho is
+  built and installed: it only reads the online-users shared memory, which
+  fluffer publishes in the glftpd 2.02 layout, and ngBot calls it for its
+  who, speed and bandwidth commands. fluffer keeps its dupe and dirlog data in
   SQLite, so `enable_unduper_script` and `enable_delbanned_script`
   default to FALSE.
 - **Version detection.** The build is treated as glftpd 2.02 (64-bit)
@@ -91,7 +93,7 @@ drops on purpose:
 
 - dupe and dirlog upkeep: no ng-undupe/ng-deldir, and the unduper and
   delbanned scripts are off by default;
-- ngBot's `WHO`/`SHOWLOG`: no sitewho or showlog;
+- ngBot's `SHOWLOG`: no showlog;
 - the storage-dir and `glftpd.log` permission steps at install time.
 
 A glftpd site that wants those should use a normal build.
@@ -102,7 +104,7 @@ On `fluffer-2026.09.1`:
 
 - configure detection for each row of the table above, plus `--enable-fluffer`
   and `--disable-fluffer` overrides.
-- `--enable-fluffer` build: no suid binaries.
+- `--enable-fluffer` build: no suid binaries, sitewho installed.
 - `--enable-gl202-64` build: ng-chown, ng-deldir, ng-undupe and sitewho.
 - `--disable-glftpd-specific` build.
 - The `test_fluffer_owner.c` self-check (build line in its header).
